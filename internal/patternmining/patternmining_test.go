@@ -2,6 +2,7 @@ package patternmining
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,6 +56,16 @@ func TestGenerateFromPatterns_MixedLengths(t *testing.T) {
 		"api.example.com", "api-lb.example.com",
 		"mail.example.com", "mail-lb.example.com",
 		"translate.example.com", "translate-lb.example.com",
+	}, results)
+}
+
+func TestGenerateFromPatterns_SkipsOverlongLabels(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+	long := strings.Repeat("a", 40)
+
+	results := miner.GenerateFromPatterns([]string{"(" + long + "|b)(-" + long + ")?.example.com"})
+	require.ElementsMatch(t, []string{
+		long + ".example.com", "b.example.com", "b-" + long + ".example.com",
 	}, results)
 }
 

@@ -24,7 +24,10 @@ var (
 	reDoubleDot = regexp.MustCompile(`\.{2,}`)
 )
 
-const maxDNSNameLength = 253
+const (
+	maxDNSNameLength  = 253
+	maxDNSLabelLength = 63
+)
 
 // Options contains pattern mining configuration
 type Options struct {
@@ -418,7 +421,7 @@ func (m *Miner) GenerateFromPatternsWithContext(ctx context.Context, patterns []
 			fullHost := item + "." + m.opts.Target
 			// Remove double dots
 			fullHost = reDoubleDot.ReplaceAllString(fullHost, ".")
-			if !seen[fullHost] && fullHost != "" {
+			if !seen[fullHost] && fullHost != "" && validLabelLengths(fullHost) {
 				seen[fullHost] = true
 				results = append(results, fullHost)
 			}
@@ -427,6 +430,15 @@ func (m *Miner) GenerateFromPatternsWithContext(ctx context.Context, patterns []
 
 	sort.Strings(results)
 	return results
+}
+
+func validLabelLengths(host string) bool {
+	for _, label := range strings.Split(host, ".") {
+		if len(label) > maxDNSLabelLength {
+			return false
+		}
+	}
+	return true
 }
 
 // Helper functions
