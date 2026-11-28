@@ -47,6 +47,17 @@ func TestGenerateFromPatterns(t *testing.T) {
 	require.NotEmpty(t, results)
 }
 
+func TestGenerateFromPatterns_MixedLengths(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+
+	results := miner.GenerateFromPatterns([]string{"(api|mail|translate)(-lb)?.example.com"})
+	require.ElementsMatch(t, []string{
+		"api.example.com", "api-lb.example.com",
+		"mail.example.com", "mail-lb.example.com",
+		"translate.example.com", "translate-lb.example.com",
+	}, results)
+}
+
 func TestGenerateFromPatternsWithContext_Cancelled(t *testing.T) {
 	miner := NewMiner(&Options{
 		Target:           "example.com",

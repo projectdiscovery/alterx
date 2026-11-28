@@ -484,13 +484,22 @@ func (d *DankEncoder) GenerateAtFixedLengthWithLimit(fixedLen int, maxResults in
 
 // GenerateAtFixedLengthWithContextAndLimit returns up to maxResults strings of exactly fixedLen with context cancellation support
 func (d *DankEncoder) GenerateAtFixedLengthWithContextAndLimit(ctx context.Context, fixedLen int, maxResults int) ([]string, error) {
+	return d.generate(ctx, fixedLen, true, maxResults)
+}
+
+// GenerateUpToLengthWithContextAndLimit returns up to maxResults strings of any length from 1 to maxLen
+func (d *DankEncoder) GenerateUpToLengthWithContextAndLimit(ctx context.Context, maxLen int, maxResults int) ([]string, error) {
+	return d.generate(ctx, maxLen, false, maxResults)
+}
+
+func (d *DankEncoder) generate(ctx context.Context, maxLen int, exact bool, maxResults int) ([]string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if fixedLen < 0 {
+	if maxLen < 0 {
 		return nil, nil
 	}
 	if maxResults < 0 {
@@ -504,13 +513,14 @@ func (d *DankEncoder) GenerateAtFixedLengthWithContextAndLimit(ctx context.Conte
 		}
 		results = make([]string, 0, capacity)
 	}
-	err := d.dfsGenerateFixed(ctx, 0, "", fixedLen, maxResults, &results)
+	err := d.dfsGenerate(ctx, 0, "", maxLen, exact, maxResults, &results)
 	sort.Strings(results)
 	return results, err
 }
 
-// dfsGenerateFixed generates only strings of exact length with context and limit checks
-func (d *DankEncoder) dfsGenerateFixed(ctx context.Context, state int, curr string, remaining int, maxResults int, results *[]string) error {
+// dfsGenerate collects accepted strings of exactly remaining more characters when exact is set,
+// or of any non-empty length up to remaining otherwise, with context and limit checks
+func (d *DankEncoder) dfsGenerate(ctx context.Context, state int, curr string, remaining int, exact bool, maxResults int, results *[]string) error {
 	if maxResults > 0 && len(*results) >= maxResults {
 		return nil
 	}
@@ -531,10 +541,10 @@ func (d *DankEncoder) dfsGenerateFixed(ctx context.Context, state int, curr stri
 		return nil
 	}
 
+	if d.dfa[state].IsFinal && ((exact && remaining == 0) || (!exact && curr != "")) {
+		*results = append(*results, curr)
+	}
 	if remaining == 0 {
-		if d.dfa[state].IsFinal {
-			*results = append(*results, curr)
-		}
 		return nil
 	}
 
@@ -553,7 +563,7 @@ func (d *DankEncoder) dfsGenerateFixed(ctx context.Context, state int, curr stri
 		next := d.dfa[state].Trans[ch]
 		// Don't transition to dead state during generation
 		if next != deadState {
-			if err := d.dfsGenerateFixed(ctx, next, curr+string(ch), remaining-1, maxResults, results); err != nil {
+			if err := d.dfsGenerate(ctx, next, curr+string(ch), remaining-1, exact, maxResults, results); err != nil {
 				return err
 			}
 		}

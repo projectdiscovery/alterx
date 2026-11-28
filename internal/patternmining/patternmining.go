@@ -24,6 +24,8 @@ var (
 	reDoubleDot = regexp.MustCompile(`\.{2,}`)
 )
 
+const maxDNSNameLength = 253
+
 // Options contains pattern mining configuration
 type Options struct {
 	// Input domains to analyze
@@ -407,20 +409,10 @@ func (m *Miner) GenerateFromPatternsWithContext(ctx context.Context, patterns []
 			continue
 		}
 
-		// Calculate fixed length for generation
-		tempEncoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), 1)
-		fixedSlice := tempEncoder.NumStates() - 2
-		if fixedSlice < 0 {
-			fixedSlice = 0
-		}
-
-		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), fixedSlice)
-		var generated []string
-		if m.opts.PatternThreshold > 0 {
-			generated, _ = encoder.GenerateAtFixedLengthWithContextAndLimit(ctx, fixedSlice, m.opts.PatternThreshold)
-		} else {
-			generated, _ = encoder.GenerateAtFixedLengthWithContext(ctx, fixedSlice)
-		}
+		// Like regulator, emit every length the pattern accepts, bounded by the DNS name limit.
+		maxLen := maxDNSNameLength - len(m.opts.Target) - 1
+		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), maxLen)
+		generated, _ := encoder.GenerateUpToLengthWithContextAndLimit(ctx, maxLen, m.opts.PatternThreshold)
 
 		for _, item := range generated {
 			fullHost := item + "." + m.opts.Target
