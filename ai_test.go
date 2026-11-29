@@ -17,6 +17,10 @@ func TestParseAIWords(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"staging", "api", "eu-west"}, words)
 
+	words, err = parseAIWords(`{"words":["vpn","sso"]}`, 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{"vpn", "sso"}, words)
+
 	words, err = parseAIWords(`["a","b","c"]`, 2)
 	require.NoError(t, err)
 	require.Equal(t, []string{"a", "b"}, words)
@@ -36,7 +40,7 @@ func TestAIWordsAreAddedToWordPayload(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &body))
 		prompt = body.Messages[len(body.Messages)-1].Content
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"[\"grafana\",\"dev\"]"}}]}`))
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"words\":[\"grafana\",\"dev\"]}"}}]}`))
 	}))
 	defer server.Close()
 
