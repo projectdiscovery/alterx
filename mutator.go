@@ -18,7 +18,7 @@ import (
 	"github.com/projectdiscovery/alterx/internal/patternmining"
 	"github.com/projectdiscovery/fasttemplate"
 	"github.com/projectdiscovery/gologger"
-	errorutil "github.com/projectdiscovery/utils/errors"
+	"github.com/projectdiscovery/utils/errkit"
 	sliceutil "github.com/projectdiscovery/utils/slice"
 )
 
@@ -336,7 +336,7 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 // ExecuteWithWriter executes Mutator and writes results directly to type that implements io.Writer interface
 func (m *Mutator) ExecuteWithWriter(Writer io.Writer) error {
 	if Writer == nil {
-		return errorutil.NewWithTag("alterx", "writer destination cannot be nil")
+		return errkit.New("alterx: writer destination cannot be nil")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
