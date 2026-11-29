@@ -35,6 +35,11 @@ type Options struct {
 	QualityRatio     int
 	NgramsLimit      int
 	SaveRules        string
+	AI               bool
+	AIProvider       string
+	AIModel          string
+	AIBaseURL        string
+	AIWords          int
 	// internal/unexported fields
 	wordlists goflags.RuntimeMap
 }
@@ -47,7 +52,7 @@ func ParseFlags() *Options {
 
 	flagSet.CreateGroup("input", "Input",
 		flagSet.StringSliceVarP(&opts.Domains, "list", "l", nil, "subdomains to use when creating permutations (stdin, comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
-		flagSet.StringSliceVarP(&opts.Patterns, "pattern", "p", nil, "custom permutation patterns input to generate (comma-seperated, file)", goflags.FileCommaSeparatedStringSliceOptions),
+		flagSet.StringSliceVarP(&opts.Patterns, "pattern", "p", nil, "custom permutation patterns input to generate (comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
 		flagSet.RuntimeMapVarP(&opts.wordlists, "payload", "pp", nil, "custom payload pattern input to replace/use in key=value format (-pp 'word=words.txt')"),
 	)
 
@@ -75,6 +80,14 @@ func ParseFlags() *Options {
 		flagSet.IntVar(&opts.QualityRatio, "quality-ratio", 25, "pattern quality ratio threshold (synthetic/observed ratio)"),
 		flagSet.IntVar(&opts.NgramsLimit, "ngrams-limit", 0, "limit number of n-grams to process (0 = no limit)"),
 		flagSet.StringVar(&opts.SaveRules, "save-rules", "", "save discovered patterns and metadata to JSON file (only works with discover/both modes)"),
+	)
+
+	flagSet.CreateGroup("ai", "AI",
+		flagSet.BoolVar(&opts.AI, "ai", false, "add llm suggested words to the word payload (sends input subdomains to the provider)"),
+		flagSet.StringVarP(&opts.AIProvider, "ai-provider", "aip", "", "llm provider (openai, anthropic, ollama, openrouter, groq, together, ...)"),
+		flagSet.StringVarP(&opts.AIModel, "ai-model", "aim", "", "llm model name"),
+		flagSet.StringVarP(&opts.AIBaseURL, "ai-base-url", "aiu", "", "openai-compatible endpoint, overrides -ai-provider"),
+		flagSet.IntVarP(&opts.AIWords, "ai-words", "aiw", 100, "maximum number of llm suggested words"),
 	)
 
 	flagSet.CreateGroup("update", "Update",

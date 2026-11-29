@@ -84,7 +84,7 @@ Usage:
 Flags:
 INPUT:
    -l, -list string[]     subdomains to use when creating permutations (stdin, comma-separated, file)
-   -p, -pattern string[]  custom permutation patterns input to generate (comma-seperated, file)
+   -p, -pattern string[]  custom permutation patterns input to generate (comma-separated, file)
    -pp, -payload value    custom payload pattern input to replace/use in key=value format (-pp 'word=words.txt')
 
 OUTPUT:
@@ -100,6 +100,13 @@ CONFIG:
    -en, -enrich    enrich wordlist by extracting words from input
    -ac string      alterx permutation config file (default '$HOME/.config/alterx/permutation_v0.0.1.yaml')
    -limit int      limit the number of results to return (default 0)
+
+AI:
+   -ai                        add llm suggested words to the word payload (sends input subdomains to the provider)
+   -aip, -ai-provider string  llm provider (openai, anthropic, ollama, openrouter, groq, together, ...)
+   -aim, -ai-model string     llm model name
+   -aiu, -ai-base-url string  openai-compatible endpoint, overrides -ai-provider
+   -aiw, -ai-words int        maximum number of llm suggested words (default 100)
 
 UPDATE:
    -up, -update                 update alterx to latest version
@@ -253,6 +260,18 @@ $ alterx -list tesla.txt -enrich -p '{{word}}-{{year}}.{{suffix}}' -pp word=keyw
       projectdiscovery.io
 
 [INF] Generated 21419 permutations in 1.1699s
+```
+
+### AI words
+
+`-ai` asks an LLM for extra `{{word}}` payloads inferred from the input, in `default` and `both` modes. The input subdomains are sent to the provider. Hosted providers read the key from `LLM_API_KEY` (`anthropic` also accepts `ANTHROPIC_API_KEY`); local ones such as `ollama` need none. Any OpenAI-compatible endpoint works with `-ai-base-url`.
+
+```console
+$ export LLM_API_KEY=...
+$ chaos -d tesla.com | alterx -ai -ai-provider anthropic -ai-model claude-haiku-5-5
+$ chaos -d tesla.com | alterx -ai -ai-provider openai -ai-model gpt-5-mini
+$ chaos -d tesla.com | alterx -ai -ai-provider ollama -ai-model qwen3
+$ chaos -d tesla.com | alterx -ai -ai-base-url https://generativelanguage.googleapis.com/v1beta/openai -ai-model gemini-2.5-flash
 ```
 
 **For more information, please checkout the release blog** - https://blog.projectdiscovery.io/introducing-alterx-simplifying-active-subdomain-enumeration-with-patterns/
