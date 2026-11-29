@@ -105,7 +105,7 @@ AI:
    -ai                        add llm suggested words to the word payload (sends input subdomains to the provider)
    -aip, -ai-provider string  llm provider (openai, anthropic, ollama, openrouter, groq, together, ...)
    -aim, -ai-model string     llm model name
-   -aiu, -ai-base-url string  openai-compatible endpoint, overrides -ai-provider
+   -aiu, -ai-base-url string  custom endpoint url (openai-compatible unless -ai-provider is anthropic)
    -aiw, -ai-words int        maximum number of llm suggested words (default 100)
 
 UPDATE:

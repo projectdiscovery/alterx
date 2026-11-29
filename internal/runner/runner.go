@@ -86,7 +86,7 @@ func ParseFlags() *Options {
 		flagSet.BoolVar(&opts.AI, "ai", false, "add llm suggested words to the word payload (sends input subdomains to the provider)"),
 		flagSet.StringVarP(&opts.AIProvider, "ai-provider", "aip", "", "llm provider (openai, anthropic, ollama, openrouter, groq, together, ...)"),
 		flagSet.StringVarP(&opts.AIModel, "ai-model", "aim", "", "llm model name"),
-		flagSet.StringVarP(&opts.AIBaseURL, "ai-base-url", "aiu", "", "openai-compatible endpoint, overrides -ai-provider"),
+		flagSet.StringVarP(&opts.AIBaseURL, "ai-base-url", "aiu", "", "custom endpoint url (openai-compatible unless -ai-provider is anthropic)"),
 		flagSet.IntVarP(&opts.AIWords, "ai-words", "aiw", 100, "maximum number of llm suggested words"),
 	)
 
