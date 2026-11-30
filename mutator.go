@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -36,7 +37,7 @@ type Options struct {
 	// if empty DefaultConfig.Payloads is used. New works on its own copy,
 	// so the map passed in and DefaultConfig.Payloads stay unchanged.
 	Payloads map[string][]string
-	// list of pattersn to use while creating permutations
+	// list of patterns to use while creating permutations
 	// if empty DefaultPatterns are used
 	Patterns []string
 	// Limits output results (0 = no limit)
@@ -101,9 +102,15 @@ type Mutator struct {
 	timeTaken    int64    // atomic access only (stores nanoseconds as int64)
 	// internal or unexported variables
 	maxkeyLenInBytes int
-	rootDomain       string
-	miner            *patternmining.Miner
-	miningResult     *patternmining.Result
+	miners           []*rootMiner
+}
+
+// rootMiner mines the inputs of one root domain. Patterns are anchored to a
+// single target, so mixed input is mined per root.
+type rootMiner struct {
+	root   string
+	miner  *patternmining.Miner
+	result *patternmining.Result
 }
 
 // New creates and returns new mutator instance from options.
@@ -127,26 +134,22 @@ func New(opts *Options) (*Mutator, error) {
 	}
 
 	if opts.Mode == "discover" || opts.Mode == "both" {
-
-		// run validation and save root domain in case of discover mode
-		rootDomain, err := getNValidateRootDomain(m.Options.Domains)
+		roots, groups, err := groupByRootDomain(m.Options.Domains)
 		if err != nil {
 			return nil, err
 		}
-		m.rootDomain = rootDomain
-
-		miner := patternmining.NewMiner(&patternmining.Options{
-			Domains:          opts.Domains,
-			Target:           m.rootDomain,
-			MinDistance:      m.Options.MinDistance,
-			MaxDistance:      m.Options.MaxDistance,
-			PatternThreshold: m.Options.PatternThreshold,
-			QualityRatio:     m.Options.QualityRatio,
-			MaxLength:        m.Options.MaxLength,
-			NgramsLimit:      m.Options.NgramsLimit,
-		})
-		m.miner = miner
-
+		for _, root := range roots {
+			m.miners = append(m.miners, &rootMiner{root: root, miner: patternmining.NewMiner(&patternmining.Options{
+				Domains:          groups[root],
+				Target:           root,
+				MinDistance:      m.Options.MinDistance,
+				MaxDistance:      m.Options.MaxDistance,
+				PatternThreshold: m.Options.PatternThreshold,
+				QualityRatio:     m.Options.QualityRatio,
+				MaxLength:        m.Options.MaxLength,
+				NgramsLimit:      m.Options.NgramsLimit,
+			})})
+		}
 	}
 
 	if opts.Mode == "default" || opts.Mode == "both" {
@@ -195,18 +198,26 @@ func New(opts *Options) (*Mutator, error) {
 	return m, nil
 }
 
-// SaveRules saves pattern mining result to a file
+// SaveRules saves pattern mining results to a file. With several root
+// domains, each root is saved to its own file named <name>.<root><ext>.
 func (m *Mutator) SaveRules(filename string) error {
-	if m.miner == nil {
+	if len(m.miners) == 0 {
 		return fmt.Errorf("pattern mining is not enabled")
 	}
-	if m.miningResult == nil {
-		return fmt.Errorf("pattern mining result is not available")
+	for _, rm := range m.miners {
+		if rm.result == nil {
+			return fmt.Errorf("pattern mining result is not available for %s", rm.root)
+		}
+		target := filename
+		if len(m.miners) > 1 {
+			ext := filepath.Ext(filename)
+			target = strings.TrimSuffix(filename, ext) + "." + rm.root + ext
+		}
+		if err := rm.miner.SaveRules(rm.result, target); err != nil {
+			return err
+		}
+		gologger.Info().Msgf("Saved %d patterns to %s", len(rm.result.Patterns), target)
 	}
-	if err := m.miner.SaveRules(m.miningResult, filename); err != nil {
-		return err
-	}
-	gologger.Info().Msgf("Saved %d patterns to %s", len(m.miningResult.Patterns), filename)
 	return nil
 }
 
@@ -218,35 +229,35 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 
 	now := time.Now()
 
-	if m.miner != nil {
+	if len(m.miners) > 0 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-
-			gologger.Info().Msgf("Running pattern mining on %d domains...", len(m.Options.Domains))
-			result, err := m.miner.Mine()
-			if err != nil {
-				gologger.Error().Msgf("pattern mining failed: %v", err)
-				return
-			}
-			m.miningResult = result
-			gologger.Info().Msgf("Discovered %d patterns from input domains", len(result.Patterns))
 
 			seen := make(map[string]bool)
 			for _, sub := range m.Options.Domains {
 				seen[sub] = true
 			}
-			// In discover mode, only use mined patterns
-			generated := m.miner.GenerateFromPatternsWithContext(ctx, m.miningResult.Patterns)
-			for _, subdomain := range generated {
-				if seen[subdomain] {
+			for _, rm := range m.miners {
+				gologger.Info().Msgf("Running pattern mining for %s...", rm.root)
+				result, err := rm.miner.Mine()
+				if err != nil {
+					gologger.Error().Msgf("pattern mining failed for %s: %v", rm.root, err)
 					continue
 				}
-				seen[subdomain] = true
-				select {
-				case <-ctx.Done():
-					return
-				case results <- subdomain:
+				rm.result = result
+				gologger.Info().Msgf("Discovered %d patterns for %s", len(result.Patterns), rm.root)
+
+				for _, subdomain := range rm.miner.GenerateFromPatternsWithContext(ctx, result.Patterns) {
+					if seen[subdomain] {
+						continue
+					}
+					seen[subdomain] = true
+					select {
+					case <-ctx.Done():
+						return
+					case results <- subdomain:
+					}
 				}
 			}
 		}()
@@ -405,8 +416,10 @@ func (m *Mutator) EstimateCount() int {
 			}
 		}
 	}
-	if m.miner != nil && m.miningResult != nil {
-		counter += int(m.miner.EstimateCount(m.miningResult.Patterns))
+	for _, rm := range m.miners {
+		if rm.result != nil {
+			counter += int(rm.miner.EstimateCount(rm.result.Patterns))
+		}
 	}
 	return counter
 }
