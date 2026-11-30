@@ -1,18 +1,14 @@
 patterns:
-  # Dash based patterns ex: api-dev.scanme.sh
-  - "{{word}}-{{sub}}.{{suffix}}" # dev-api
+  # Ordered by measured hits per guess on public subdomain data, best first.
+  # Output follows this order, so -limit keeps the likeliest names.
+  - "{{word}}.{{suffix}}" # replace current subdomain name
+  - "{{sub}}{{number}}.{{suffix}}" # iteration, ex: api2
+  - "{{word}}.{{sub}}.{{suffix}}" # dev.api
   - "{{sub}}-{{word}}.{{suffix}}" # api-dev
-  # Dot based patterns ex: dev.api.scanme.sh
-  - "{{word}}.{{sub}}.{{suffix}}"
-  - "{{sub}}.{{word}}.{{suffix}}"
-  # Iteration based
-  - "{{sub}}{{number}}.{{suffix}}"
-  # replace current subdomain name
-  - "{{word}}.{{suffix}}"
-  # No Seperator (ex: devtest.scanme.sh)
-  - "{{sub}}{{word}}.{{suffix}}"
-  # add region perfix
-  - "{{region}}.{{sub}}.{{suffix}}"
+  - "{{sub}}.{{word}}.{{suffix}}" # api.dev
+  - "{{region}}.{{sub}}.{{suffix}}" # us-east-1.api
+  - "{{word}}-{{sub}}.{{suffix}}" # dev-api
+  - "{{sub}}{{word}}.{{suffix}}" # apidev
   # clusterbomb words and numbers
   # - "{{word}}{{number}}.{{suffix}}"
 
