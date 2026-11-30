@@ -69,24 +69,23 @@ func unsafeToBytes(data string) []byte {
 
 // groupByRootDomain groups non-empty domains by their registrable root domain.
 // Roots are returned in first-seen order so output stays deterministic.
-func groupByRootDomain(domains []string) ([]string, map[string][]string, error) {
-	var roots []string
-	groups := map[string][]string{}
+// Domains without a registrable root, such as localhost, are returned as
+// skipped so they can still feed default patterns.
+func groupByRootDomain(domains []string) (roots []string, groups map[string][]string, skipped []string) {
+	groups = map[string][]string{}
 	for _, domain := range domains {
 		if strings.TrimSpace(domain) == "" {
 			continue
 		}
 		root, err := publicsuffix.EffectiveTLDPlusOne(domain)
 		if err != nil || root == "" {
-			return nil, nil, fmt.Errorf("failed to derive root domain from %v: %v", domain, err)
+			skipped = append(skipped, domain)
+			continue
 		}
 		if _, ok := groups[root]; !ok {
 			roots = append(roots, root)
 		}
 		groups[root] = append(groups[root], domain)
 	}
-	if len(roots) == 0 {
-		return nil, nil, fmt.Errorf("no valid domains found after filtering empty entries")
-	}
-	return roots, groups, nil
+	return roots, groups, skipped
 }

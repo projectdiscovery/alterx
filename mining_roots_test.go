@@ -11,13 +11,46 @@ import (
 )
 
 func TestGroupByRootDomain(t *testing.T) {
-	roots, groups, err := groupByRootDomain([]string{"a.example.com", "", "x.example.org", "b.example.com"})
-	require.NoError(t, err)
+	roots, groups, skipped := groupByRootDomain([]string{"a.example.com", "", "localhost", "x.example.org", "b.example.com"})
 	require.Equal(t, []string{"example.com", "example.org"}, roots)
 	require.Equal(t, []string{"a.example.com", "b.example.com"}, groups["example.com"])
+	require.Equal(t, []string{"localhost"}, skipped)
+}
 
-	_, _, err = groupByRootDomain([]string{" "})
+func TestDomainsWithoutRoot(t *testing.T) {
+	_, err := New(&Options{Mode: "discover", Domains: []string{"localhost", "co.uk"}})
 	require.Error(t, err)
+
+	m, err := New(&Options{Mode: "both", Domains: []string{"api.example.com", "localhost"}, Limit: 5})
+	require.NoError(t, err)
+	require.Len(t, m.miners, 1)
+	var got []string
+	for sub := range m.Execute(t.Context()) {
+		got = append(got, sub)
+	}
+	require.NotEmpty(t, got)
+}
+
+func TestSaveRulesKeepsMinedRoots(t *testing.T) {
+	m, err := New(&Options{
+		Mode: "discover",
+		Domains: []string{
+			"api-prod-1.example.com", "api-prod-2.example.com", "api-dev-1.example.com",
+			"x.example.org",
+		},
+		MaxSize:     math.MaxInt,
+		MinDistance: 1,
+		MaxDistance: 3,
+	})
+	require.NoError(t, err)
+	for range m.Execute(t.Context()) {
+	}
+	m.miners[1].result = nil
+
+	rules := filepath.Join(t.TempDir(), "rules.json")
+	require.ErrorContains(t, m.SaveRules(rules), "example.org")
+	_, err = os.Stat(filepath.Join(filepath.Dir(rules), "rules.example.com.json"))
+	require.NoError(t, err)
 }
 
 func TestDiscoverMinesEachRootDomain(t *testing.T) {

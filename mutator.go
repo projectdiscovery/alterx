@@ -137,9 +137,12 @@ func New(opts *Options) (*Mutator, error) {
 	}
 
 	if opts.Mode == "discover" || opts.Mode == "both" {
-		roots, groups, err := groupByRootDomain(m.Options.Domains)
-		if err != nil {
-			return nil, err
+		roots, groups, skipped := groupByRootDomain(m.Options.Domains)
+		if len(skipped) > 0 {
+			gologger.Warning().Msgf("skipping pattern mining for %d domains without a registrable root: %v", len(skipped), skipped)
+		}
+		if len(roots) == 0 && opts.Mode == "discover" {
+			return nil, fmt.Errorf("no domains with a registrable root found for pattern mining")
 		}
 		for _, root := range roots {
 			m.miners = append(m.miners, &rootMiner{root: root, miner: patternmining.NewMiner(&patternmining.Options{
@@ -207,9 +210,11 @@ func (m *Mutator) SaveRules(filename string) error {
 	if len(m.miners) == 0 {
 		return fmt.Errorf("pattern mining is not enabled")
 	}
+	var missing []string
 	for _, rm := range m.miners {
 		if rm.result == nil {
-			return fmt.Errorf("pattern mining result is not available for %s", rm.root)
+			missing = append(missing, rm.root)
+			continue
 		}
 		target := filename
 		if len(m.miners) > 1 {
@@ -220,6 +225,9 @@ func (m *Mutator) SaveRules(filename string) error {
 			return err
 		}
 		gologger.Info().Msgf("Saved %d patterns to %s", len(rm.result.Patterns), target)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("pattern mining result is not available for %v", missing)
 	}
 	return nil
 }
@@ -242,6 +250,10 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 				seen[sub] = true
 			}
 			for _, rm := range m.miners {
+				// Mine takes no context, so stop between roots once cancelled.
+				if ctx.Err() != nil {
+					return
+				}
 				gologger.Info().Msgf("Running pattern mining for %s...", rm.root)
 				result, err := rm.miner.Mine()
 				if err != nil {
