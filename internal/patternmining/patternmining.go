@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"sort"
@@ -381,6 +382,9 @@ func (m *Miner) EstimateCount(patterns []string) int64 {
 		count := encoder.NumWords(1, maxLen)
 		if threshold := int64(m.opts.PatternThreshold); threshold > 0 && count > threshold {
 			count = threshold
+		}
+		if count > math.MaxInt64-totalEstimate {
+			return math.MaxInt64
 		}
 		totalEstimate += count
 	}

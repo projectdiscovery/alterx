@@ -2,6 +2,7 @@ package patternmining
 
 import (
 	"context"
+	"math"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -70,6 +71,13 @@ func TestEstimateCount_CappedByPatternThreshold(t *testing.T) {
 	miner := NewMiner(&Options{Target: "example.com", PatternThreshold: 4})
 
 	require.EqualValues(t, 4, miner.EstimateCount([]string{"(api|mail|translate)(-lb)?.example.com"}))
+}
+
+func TestEstimateCount_SaturatesSum(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+	huge := strings.Repeat("(a|b)", 35) + "." + strings.Repeat("(a|b)", 35) + ".example.com"
+
+	require.EqualValues(t, math.MaxInt64, miner.EstimateCount([]string{huge, huge}))
 }
 
 func TestGenerateFromPatterns_SkipsOverlongLabels(t *testing.T) {
