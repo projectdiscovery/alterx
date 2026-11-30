@@ -292,3 +292,19 @@ func Test_Mutator_unknownPlaceholder(t *testing.T) {
 		})
 	}
 }
+
+func TestExcludeSkipsNamesBeforeLimit(t *testing.T) {
+	exclude := []string{"api-dev.scanme.sh", "API-LIB.scanme.sh", "api-prod.scanme.sh"}
+	m, err := New(&Options{
+		Domains:  []string{"api.scanme.sh"},
+		Patterns: []string{"{{sub}}-{{word}}.{{root}}"},
+		Payloads: testConfig.Payloads,
+		Exclude:  exclude,
+		Limit:    2,
+		MaxSize:  math.MaxInt,
+	})
+	require.NoError(t, err)
+	var buff bytes.Buffer
+	require.NoError(t, m.ExecuteWithWriter(&buff))
+	require.ElementsMatch(t, []string{"api-stage.scanme.sh", "api-wp.scanme.sh"}, strings.Fields(buff.String()))
+}
