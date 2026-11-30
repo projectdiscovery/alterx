@@ -61,8 +61,8 @@ func NewInput(inputURL string) (*Input, error) {
 			return nil, fmt.Errorf("input %v is not a valid url , skipping", inputURL)
 		}
 	}
-	// strip the trailing dot of an absolute name, publicsuffix rejects it
-	hostname := strings.TrimSuffix(URL.Hostname(), ".")
+	// publicsuffix only knows lower case names and rejects the trailing dot
+	hostname := strings.ToLower(strings.TrimSuffix(URL.Hostname(), "."))
 	ivar := &Input{}
 	suffix, _ := publicsuffix.PublicSuffix(hostname)
 	if strings.Contains(suffix, ".") {
