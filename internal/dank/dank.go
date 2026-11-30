@@ -3,6 +3,7 @@ package dank
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/big"
 	"regexp"
 	"sort"
@@ -462,6 +463,9 @@ func (d *DankEncoder) NumWords(minLen, maxLen int) int64 {
 		}
 	}
 
+	if !total.IsInt64() {
+		return math.MaxInt64
+	}
 	return total.Int64()
 }
 

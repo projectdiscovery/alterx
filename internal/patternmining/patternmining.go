@@ -375,16 +375,13 @@ func (m *Miner) EstimateCount(patterns []string) int64 {
 			continue
 		}
 
-		// Calculate fixed length for generation
-		tempEncoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), 1)
-		fixedSlice := tempEncoder.NumStates() - 2
-		if fixedSlice < 0 {
-			fixedSlice = 0
+		// Count the same lengths and per-pattern cap that generation uses.
+		maxLen := maxDNSNameLength - len(m.opts.Target) - 1
+		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), maxLen)
+		count := encoder.NumWords(1, maxLen)
+		if threshold := int64(m.opts.PatternThreshold); threshold > 0 && count > threshold {
+			count = threshold
 		}
-
-		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), fixedSlice)
-		// Use NumWords to count strings at fixed length without generating them
-		count := encoder.NumWords(fixedSlice, fixedSlice)
 		totalEstimate += count
 	}
 

@@ -59,6 +59,19 @@ func TestGenerateFromPatterns_MixedLengths(t *testing.T) {
 	}, results)
 }
 
+func TestEstimateCount_MatchesMixedLengthGeneration(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+	pattern := "(api|mail|translate)(-lb)?.example.com"
+
+	require.EqualValues(t, len(miner.GenerateFromPatterns([]string{pattern})), miner.EstimateCount([]string{pattern}))
+}
+
+func TestEstimateCount_CappedByPatternThreshold(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com", PatternThreshold: 4})
+
+	require.EqualValues(t, 4, miner.EstimateCount([]string{"(api|mail|translate)(-lb)?.example.com"}))
+}
+
 func TestGenerateFromPatterns_SkipsOverlongLabels(t *testing.T) {
 	miner := NewMiner(&Options{Target: "example.com"})
 	long := strings.Repeat("a", 40)

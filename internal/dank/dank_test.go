@@ -2,6 +2,8 @@ package dank
 
 import (
 	"context"
+	"math"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -141,4 +143,10 @@ func TestGenerateAtFixedLengthWithContextAndLimit(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, context.Canceled, err)
 	require.Empty(t, results)
+}
+
+func TestNumWordsSaturates(t *testing.T) {
+	// 2^70 words of length 70 do not fit in an int64.
+	encoder := NewDankEncoder(strings.Repeat("(a|b)", 70), 70)
+	require.Equal(t, int64(math.MaxInt64), encoder.NumWords(1, 70))
 }
