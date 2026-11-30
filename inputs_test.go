@@ -70,3 +70,14 @@ func TestExtractVar(t *testing.T) {
 		require.Equal(t, v.expected, actual)
 	}
 }
+
+func TestInputTrailingDot(t *testing.T) {
+	testcases := []string{"nested.something.scanme.co.uk.", "https://nested.something.scanme.co.uk./path", "nested.something.scanme.co.uk.:443"}
+	expected, err := NewInput("nested.something.scanme.co.uk")
+	require.Nil(t, err)
+	for _, v := range testcases {
+		got, err := NewInput(v)
+		require.Nilf(t, err, "failed to parse url %v", v)
+		require.Equal(t, expected, got, v)
+	}
+}
