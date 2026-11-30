@@ -83,7 +83,7 @@ ALTERX_RECALL=1 ALTERX_RECALL_UPDATE=1 go test -run '^TestRecall$' .
 - Uses `publicsuffix` library to extract eTLD and root domain correctly
 - Variable extraction: `{{sub}}`, `{{sub1}}`, `{{suffix}}`, `{{root}}`, `{{sld}}`, etc.
 - Multi-level subdomain support (e.g., `cloud.api.example.com` → `sub=cloud`, `sub1=api`)
-- `getNValidateRootDomain()`: Validates homogeneous domains for pattern mining
+- `groupByRootDomain()`: Groups inputs by root domain; each root is mined separately
 
 **4. Pattern Mining** (`internal/patternmining/`)
 - **Three-phase discovery algorithm:**
@@ -173,7 +173,7 @@ Generates all combinations of payloads across variables:
 - `-max-distance 10`: Maximum Levenshtein distance for clustering
 - `-pattern-threshold 500`: Minimum synthetic subdomains before ratio check
 - `-quality-ratio 25`: Max ratio of synthetic/observed subdomains
-- `-save-rules output.json`: Save discovered patterns and metadata to JSON file
+- `-save-rules output.json`: Save discovered patterns and metadata to JSON file (one `output.<root>.json` per root when the input has several)
 
 ## Execution Flow
 
@@ -190,8 +190,8 @@ The `Mutator.Execute()` method orchestrates parallel execution based on mode:
 4. Deduplicate results and write to output
 
 **Discover Mode:**
-1. Validate homogeneous domains (must share root)
-2. Initialize `Miner` with distance/quality parameters
+1. Group inputs by root domain
+2. Initialize one `Miner` per root with distance/quality parameters
 3. Run three-phase clustering algorithm
 4. Generate regex patterns from clusters
 5. Use DFA engine to produce subdomains
@@ -256,7 +256,7 @@ When adding features that interact with modes:
 - **DFA minimization:** Three-pass Brzozowski ensures minimal automaton
 - **No breaking changes:** All pattern mining is additive; default behavior unchanged
 - **SaveRules timing:** Must be called AFTER `Execute()` to ensure mining completes (line 68-72 in `cmd/alterx/main.go`)
-- **Homogeneous domains required:** Discover/both modes validate all domains share same root via `getNValidateRootDomain()`
+- **Per-root mining:** Discover/both modes mine each root domain of the input separately (`groupByRootDomain()`)
 - **Goroutine-safe:** Pattern mining and default mode run in separate goroutines with WaitGroup coordination
 
 ## Credits
@@ -279,7 +279,6 @@ When adding features that interact with modes:
 ## Common Gotchas & Troubleshooting
 
 ### Pattern Mining Issues
-- **"domains do not have the same root"**: All input domains must share a common root (e.g., all under `.example.com`). Use `getNValidateRootDomain()` to validate.
 - **Too many patterns generated**: Decrease `-max-distance` or increase `-pattern-threshold` and `-quality-ratio`
 - **No patterns discovered**: Increase `-max-distance` or decrease `-min-distance` to allow more clustering
 
@@ -290,7 +289,7 @@ When adding features that interact with modes:
 
 ### Mode Selection
 - **Default mode** works without any special validation (backwards compatible)
-- **Discover/Both modes** require homogeneous domains (same root)
+- **Discover/Both modes** mine each root domain separately
 - **SaveRules only works** with discover/both modes after execution completes
 
 ### Testing Tips
