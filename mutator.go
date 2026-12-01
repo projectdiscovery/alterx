@@ -118,6 +118,14 @@ func New(opts *Options) (*Mutator, error) {
 	owned := *opts
 	opts = &owned
 
+	// strip the trailing dot of absolute names so every mode sees the same
+	// host names. Use a new slice so the caller's Domains stay unchanged.
+	domains := make([]string, len(opts.Domains))
+	for i, domain := range opts.Domains {
+		domains[i] = strings.TrimSuffix(domain, ".")
+	}
+	opts.Domains = domains
+
 	if err := opts.Validate(); err != nil {
 		return nil, err
 	}

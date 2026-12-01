@@ -198,6 +198,21 @@ func TestNewDoesNotModifyOptions(t *testing.T) {
 	}
 }
 
+func TestNewTrailingDotDomains(t *testing.T) {
+	for _, mode := range []string{"default", "discover", "both"} {
+		t.Run(mode, func(t *testing.T) {
+			domains := []string{"api-1.example.com.", "api-2.example.com."}
+			m, err := New(&Options{Domains: domains, Mode: mode})
+			require.NoError(t, err)
+			require.Equal(t, []string{"api-1.example.com", "api-2.example.com"}, m.Options.Domains)
+			require.Equal(t, []string{"api-1.example.com.", "api-2.example.com."}, domains)
+			if mode != "default" {
+				require.Equal(t, "example.com", m.rootDomain)
+			}
+		})
+	}
+}
+
 func TestNewDoesNotModifyCallerPayloads(t *testing.T) {
 	payloads := map[string][]string{"word": {"dev", "dev"}}
 	_, err := New(&Options{
