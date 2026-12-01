@@ -308,3 +308,17 @@ func TestExcludeSkipsNamesBeforeLimit(t *testing.T) {
 	require.NoError(t, m.ExecuteWithWriter(&buff))
 	require.ElementsMatch(t, []string{"api-stage.scanme.sh", "api-wp.scanme.sh"}, strings.Fields(buff.String()))
 }
+
+func TestExcludeIgnoresCase(t *testing.T) {
+	m, err := New(&Options{
+		Domains:  []string{"api.scanme.sh"},
+		Patterns: []string{"API-{{word}}.{{root}}"},
+		Payloads: map[string][]string{"word": {"dev", "prod"}},
+		Exclude:  []string{"api-dev.scanme.sh"},
+		MaxSize:  math.MaxInt,
+	})
+	require.NoError(t, err)
+	var buff bytes.Buffer
+	require.NoError(t, m.ExecuteWithWriter(&buff))
+	require.Equal(t, []string{"API-prod.scanme.sh"}, strings.Fields(buff.String()))
+}

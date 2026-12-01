@@ -293,9 +293,10 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 	out := make(chan string, 100)
 	go func() {
 		defer close(out)
-		seen := make(map[string]struct{}, len(m.Options.Exclude))
+		seen := make(map[string]struct{})
+		excluded := make(map[string]struct{}, len(m.Options.Exclude))
 		for _, name := range m.Options.Exclude {
-			seen[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+			excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
 		}
 		for {
 			select {
@@ -308,6 +309,9 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 					return
 				}
 				if _, dup := seen[val]; dup {
+					continue
+				}
+				if _, skip := excluded[strings.ToLower(val)]; skip {
 					continue
 				}
 				if DedupeResults {
