@@ -52,6 +52,12 @@ go test -v -run TestInput
 go test -race -v ./...
 ```
 
+**Recall benchmark** (`recall_test.go`, CI job `Recall`): hides half of a fixed Chaos sample (`testdata/recall/chaos.txt.gz`) and fails if recall at 10K or 100K guesses per root drops below `testdata/recall/baseline.json`. After a change that raises recall, refresh the baseline in the same PR:
+```bash
+ALTERX_RECALL=1 go test -run '^TestRecall$' -v .
+ALTERX_RECALL=1 ALTERX_RECALL_UPDATE=1 go test -run '^TestRecall$' .
+```
+
 ## Architecture
 
 ### Core Components
