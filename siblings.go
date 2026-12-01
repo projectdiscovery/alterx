@@ -1,0 +1,135 @@
+package alterx
+
+import (
+	"context"
+	_ "embed"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+//go:embed siblings.txt
+var defaultSiblingsBin string
+
+// DefaultSiblings maps a label token to the tokens that fill the same slot
+// in other names, most common first. It is used with the default patterns.
+var DefaultSiblings = parseSiblings(defaultSiblingsBin)
+
+// maxNumberStep bounds how far numbers already in a name are stepped.
+// Larger steps found no more names on the recall benchmark.
+const maxNumberStep = 3
+
+var (
+	labelSeparator = regexp.MustCompile(`[.-]`)
+	digitRun       = regexp.MustCompile(`[0-9]+`)
+)
+
+func parseSiblings(data string) map[string][]string {
+	siblings := map[string][]string{}
+	for _, line := range strings.Split(data, "\n") {
+		token, list, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok || strings.HasPrefix(token, "#") {
+			continue
+		}
+		siblings[token] = strings.Split(list, ",")
+	}
+	return siblings
+}
+
+// labelParts is the part of a name left of its root, split at dots and
+// hyphens so one part can be replaced while keeping the separators.
+type labelParts struct {
+	parts, separators []string
+	root              string
+}
+
+func newLabelParts(v *Input) labelParts {
+	prefix := strings.TrimSuffix(v.Sub+"."+v.Suffix, "."+v.Root)
+	return labelParts{
+		parts:      labelSeparator.Split(prefix, -1),
+		separators: labelSeparator.FindAllString(prefix, -1),
+		root:       v.Root,
+	}
+}
+
+func (l labelParts) with(i int, part string) string {
+	var b strings.Builder
+	for j, p := range l.parts {
+		if j == i {
+			p = part
+		}
+		b.WriteString(p)
+		if j < len(l.separators) {
+			b.WriteString(l.separators[j])
+		}
+	}
+	return b.String() + "." + l.root
+}
+
+// stepNumber shifts the first number in part by delta, keeping zero padding.
+func stepNumber(part string, delta int) (string, bool) {
+	loc := digitRun.FindStringIndex(part)
+	if loc == nil {
+		return "", false
+	}
+	n, err := strconv.Atoi(part[loc[0]:loc[1]])
+	if err != nil || n+delta < 0 {
+		return "", false
+	}
+	digits := strconv.Itoa(n + delta)
+	if pad := loc[1] - loc[0] - len(digits); pad > 0 {
+		digits = strings.Repeat("0", pad) + digits
+	}
+	return part[:loc[0]] + digits + part[loc[1]:], true
+}
+
+// emitSiblings swaps one part of each input for its siblings, the most common
+// sibling first across all inputs, then steps numbers by small offsets. It
+// reports false when ctx ends.
+func (m *Mutator) emitSiblings(ctx context.Context, results chan string) bool {
+	return m.walkSiblings(func(name string) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case results <- name:
+			return true
+		}
+	})
+}
+
+func (m *Mutator) walkSiblings(yield func(string) bool) bool {
+	if m.siblings == nil {
+		return true
+	}
+	inputs := make([]labelParts, 0, len(m.Inputs))
+	for _, v := range m.Inputs {
+		inputs = append(inputs, newLabelParts(v))
+	}
+	for rank, more := 0, true; more; rank++ {
+		more = false
+		for _, in := range inputs {
+			for i, part := range in.parts {
+				list := m.siblings[part]
+				if rank >= len(list) {
+					continue
+				}
+				more = true
+				if !yield(in.with(i, list[rank])) {
+					return false
+				}
+			}
+		}
+	}
+	for step := 1; step <= maxNumberStep; step++ {
+		for _, delta := range []int{step, -step} {
+			for _, in := range inputs {
+				for i, part := range in.parts {
+					if stepped, ok := stepNumber(part, delta); ok && !yield(in.with(i, stepped)) {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
+}

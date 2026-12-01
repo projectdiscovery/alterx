@@ -71,7 +71,7 @@ ALTERX_RECALL=1 ALTERX_RECALL_UPDATE=1 go test -run '^TestRecall$' .
 
 **2. Mutator Engine** (`mutator.go`, `algo.go`)
 - `Mutator` struct: Core permutation generator with concurrent execution
-- `Execute()` method: Runs default and/or mining modes in parallel goroutines
+- `Execute()` method: Emits best first: mined names, then sibling swaps and number steps (`siblings.go`, default patterns only), then default patterns
 - `ClusterBomb` algorithm: Recursive Nth-order payload combination (cartesian product)
 - `IndexMap`: Maintains deterministic ordering for payload iteration
 - Template replacement using `fasttemplate` library with `{{var}}` syntax
@@ -120,6 +120,7 @@ algo.go                     # ClusterBomb implementation and IndexMap
 inputs.go                   # Domain parsing and variable extraction
 replacer.go                 # Template variable replacement
 config.go                   # Default patterns and payloads
+siblings.go, siblings.txt   # Learned token siblings (dev/prod, us/eu) and number steps
 util.go                     # Helper functions
 ```
 

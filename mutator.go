@@ -105,6 +105,9 @@ type Mutator struct {
 	// internal or unexported variables
 	maxkeyLenInBytes int
 	miners           []*rootMiner
+	// siblings drives sibling swaps and number steps. It is set only with the
+	// default patterns, so custom -p patterns emit nothing else.
+	siblings map[string][]string
 }
 
 // rootMiner mines the inputs of one root domain. Patterns are anchored to a
@@ -184,6 +187,7 @@ func New(opts *Options) (*Mutator, error) {
 				return nil, fmt.Errorf("something went wrong,`DefaultPatters` and input patterns are empty")
 			}
 			opts.Patterns = DefaultConfig.Patterns
+			m.siblings = DefaultSiblings
 		}
 		// purge duplicates if any
 		for k, v := range opts.Payloads {
@@ -252,7 +256,7 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 			close(results)
 			atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
 		}()
-		if m.emitMined(ctx, results) {
+		if m.emitMined(ctx, results) && m.emitSiblings(ctx, results) {
 			m.emitPatterns(ctx, results)
 		}
 	}()
@@ -395,6 +399,10 @@ func (m *Mutator) EstimateCount() int {
 			counter += int(rm.miner.EstimateCount(rm.result.Patterns))
 		}
 	}
+	m.walkSiblings(func(string) bool {
+		counter++
+		return true
+	})
 	return counter
 }
 

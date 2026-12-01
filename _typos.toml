@@ -1,0 +1,3 @@
+[files]
+# Learned from real subdomains, so it holds misspellings on purpose.
+extend-exclude = ["siblings.txt"]

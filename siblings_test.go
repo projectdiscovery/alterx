@@ -1,0 +1,71 @@
+package alterx
+
+import (
+	"context"
+	"math"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestStepNumber(t *testing.T) {
+	for _, tc := range []struct {
+		part  string
+		delta int
+		want  string
+		ok    bool
+	}{
+		{"web02", 1, "web03", true},
+		{"web09", 1, "web10", true},
+		{"v1", -1, "v0", true},
+		{"v1", -2, "", false},
+		{"api", 1, "", false},
+	} {
+		got, ok := stepNumber(tc.part, tc.delta)
+		require.Equal(t, tc.ok, ok, tc.part)
+		require.Equal(t, tc.want, got, tc.part)
+	}
+}
+
+func TestSiblingsBestFirstAcrossInputs(t *testing.T) {
+	saved := DefaultSiblings
+	DefaultSiblings = map[string][]string{"dev": {"prod", "qa"}, "us": {"eu"}}
+	t.Cleanup(func() { DefaultSiblings = saved })
+
+	m, err := New(&Options{Domains: []string{"api-dev.example.com", "us.web1.example.com"}, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	var got []string
+	m.walkSiblings(func(name string) bool {
+		got = append(got, name)
+		return true
+	})
+	require.Equal(t, []string{
+		"api-prod.example.com", "eu.web1.example.com",
+		"api-qa.example.com",
+		"us.web2.example.com", "us.web0.example.com", "us.web3.example.com", "us.web4.example.com",
+	}, got)
+	require.EqualValues(t, len(got), m.EstimateCount()-countPatternNames(t, m))
+}
+
+func TestCustomPatternsEmitNoSiblings(t *testing.T) {
+	m, err := New(&Options{
+		Domains:  []string{"api-dev.example.com"},
+		Patterns: []string{"{{word}}.{{suffix}}"},
+		Payloads: map[string][]string{"word": {"www"}},
+		MaxSize:  math.MaxInt,
+	})
+	require.NoError(t, err)
+	var got []string
+	for name := range m.Execute(context.Background()) {
+		got = append(got, name)
+	}
+	require.Equal(t, []string{"www.example.com"}, got)
+}
+
+func countPatternNames(t *testing.T, m *Mutator) int {
+	t.Helper()
+	saved := m.siblings
+	m.siblings = nil
+	defer func() { m.siblings = saved }()
+	return m.EstimateCount()
+}
