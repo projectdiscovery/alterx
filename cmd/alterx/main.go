@@ -7,6 +7,7 @@ import (
 	"github.com/projectdiscovery/alterx"
 	"github.com/projectdiscovery/alterx/internal/runner"
 	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/gologger/levels"
 )
 
 func main() {
@@ -59,6 +60,12 @@ func main() {
 	}
 
 	if cliOpts.Estimate {
+		if !cliOpts.Silent && (m.Options.Mode == "both" || m.Options.Mode == "discover") {
+			if !cliOpts.Verbose {
+				gologger.DefaultLogger.SetMaxLevel(levels.LevelWarning)
+			}
+			gologger.Warning().Msg("mined names are not counted in the estimate. Use -m default to generate without mining.")
+		}
 		estimated := m.EstimateCount()
 		gologger.Info().Msgf("Estimated Payloads (including duplicates): %v", estimated)
 		return
