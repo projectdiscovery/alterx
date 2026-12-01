@@ -2,6 +2,8 @@ package dank
 
 import (
 	"context"
+	"math"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,6 +32,22 @@ func TestGenerateAtFixedLength(t *testing.T) {
 
 	expected := []string{"a1", "a2", "b1", "b2"}
 	require.Equal(t, expected, results)
+}
+
+func TestGenerateUpToLength(t *testing.T) {
+	encoder := NewDankEncoder("(a|bb)(-x)?", 1)
+
+	all, err := encoder.GenerateUpToLengthWithContextAndLimit(context.Background(), 10, 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "a-x", "bb", "bb-x"}, all)
+
+	short, err := encoder.GenerateUpToLengthWithContextAndLimit(context.Background(), 2, 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "bb"}, short)
+
+	limited, err := encoder.GenerateUpToLengthWithContextAndLimit(context.Background(), 10, 2)
+	require.NoError(t, err)
+	require.Len(t, limited, 2)
 }
 
 func TestGenerateAtFixedLength_NegativeLength(t *testing.T) {
@@ -125,4 +143,10 @@ func TestGenerateAtFixedLengthWithContextAndLimit(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, context.Canceled, err)
 	require.Empty(t, results)
+}
+
+func TestNumWordsSaturates(t *testing.T) {
+	// 2^70 words of length 70 do not fit in an int64.
+	encoder := NewDankEncoder(strings.Repeat("(a|b)", 70), 70)
+	require.Equal(t, int64(math.MaxInt64), encoder.NumWords(1, 70))
 }

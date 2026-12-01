@@ -2,6 +2,8 @@ package patternmining
 
 import (
 	"context"
+	"math"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,6 +47,47 @@ func TestGenerateFromPatterns(t *testing.T) {
 
 	results := miner.GenerateFromPatterns(res.Patterns)
 	require.NotEmpty(t, results)
+}
+
+func TestGenerateFromPatterns_MixedLengths(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+
+	results := miner.GenerateFromPatterns([]string{"(api|mail|translate)(-lb)?.example.com"})
+	require.ElementsMatch(t, []string{
+		"api.example.com", "api-lb.example.com",
+		"mail.example.com", "mail-lb.example.com",
+		"translate.example.com", "translate-lb.example.com",
+	}, results)
+}
+
+func TestEstimateCount_MatchesMixedLengthGeneration(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+	pattern := "(api|mail|translate)(-lb)?.example.com"
+
+	require.EqualValues(t, len(miner.GenerateFromPatterns([]string{pattern})), miner.EstimateCount([]string{pattern}))
+}
+
+func TestEstimateCount_CappedByPatternThreshold(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com", PatternThreshold: 4})
+
+	require.EqualValues(t, 4, miner.EstimateCount([]string{"(api|mail|translate)(-lb)?.example.com"}))
+}
+
+func TestEstimateCount_SaturatesSum(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+	huge := strings.Repeat("(a|b)", 35) + "." + strings.Repeat("(a|b)", 35) + ".example.com"
+
+	require.EqualValues(t, math.MaxInt64, miner.EstimateCount([]string{huge, huge}))
+}
+
+func TestGenerateFromPatterns_SkipsOverlongLabels(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+	long := strings.Repeat("a", 40)
+
+	results := miner.GenerateFromPatterns([]string{"(" + long + "|b)(-" + long + ")?.example.com"})
+	require.ElementsMatch(t, []string{
+		long + ".example.com", "b.example.com", "b-" + long + ".example.com",
+	}, results)
 }
 
 func TestGenerateFromPatternsWithContext_Cancelled(t *testing.T) {

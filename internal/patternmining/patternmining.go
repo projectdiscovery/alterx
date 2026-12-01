@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"sort"
@@ -22,6 +23,11 @@ var (
 	reNum       = regexp.MustCompile(`[0-9]+`)
 	reNumeric   = regexp.MustCompile(`^[0-9]+$`)
 	reDoubleDot = regexp.MustCompile(`\.{2,}`)
+)
+
+const (
+	maxDNSNameLength  = 253
+	maxDNSLabelLength = 63
 )
 
 // Options contains pattern mining configuration
@@ -370,16 +376,16 @@ func (m *Miner) EstimateCount(patterns []string) int64 {
 			continue
 		}
 
-		// Calculate fixed length for generation
-		tempEncoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), 1)
-		fixedSlice := tempEncoder.NumStates() - 2
-		if fixedSlice < 0 {
-			fixedSlice = 0
+		// Count the same lengths and per-pattern cap that generation uses.
+		maxLen := maxDNSNameLength - len(m.opts.Target) - 1
+		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), maxLen)
+		count := encoder.NumWords(1, maxLen)
+		if threshold := int64(m.opts.PatternThreshold); threshold > 0 && count > threshold {
+			count = threshold
 		}
-
-		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), fixedSlice)
-		// Use NumWords to count strings at fixed length without generating them
-		count := encoder.NumWords(fixedSlice, fixedSlice)
+		if count > math.MaxInt64-totalEstimate {
+			return math.MaxInt64
+		}
 		totalEstimate += count
 	}
 
@@ -407,26 +413,16 @@ func (m *Miner) GenerateFromPatternsWithContext(ctx context.Context, patterns []
 			continue
 		}
 
-		// Calculate fixed length for generation
-		tempEncoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), 1)
-		fixedSlice := tempEncoder.NumStates() - 2
-		if fixedSlice < 0 {
-			fixedSlice = 0
-		}
-
-		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), fixedSlice)
-		var generated []string
-		if m.opts.PatternThreshold > 0 {
-			generated, _ = encoder.GenerateAtFixedLengthWithContextAndLimit(ctx, fixedSlice, m.opts.PatternThreshold)
-		} else {
-			generated, _ = encoder.GenerateAtFixedLengthWithContext(ctx, fixedSlice)
-		}
+		// Like regulator, emit every length the pattern accepts, bounded by the DNS name limit.
+		maxLen := maxDNSNameLength - len(m.opts.Target) - 1
+		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), maxLen)
+		generated, _ := encoder.GenerateUpToLengthWithContextAndLimit(ctx, maxLen, m.opts.PatternThreshold)
 
 		for _, item := range generated {
 			fullHost := item + "." + m.opts.Target
 			// Remove double dots
 			fullHost = reDoubleDot.ReplaceAllString(fullHost, ".")
-			if !seen[fullHost] && fullHost != "" {
+			if !seen[fullHost] && fullHost != "" && validLabelLengths(fullHost) {
 				seen[fullHost] = true
 				results = append(results, fullHost)
 			}
@@ -435,6 +431,15 @@ func (m *Miner) GenerateFromPatternsWithContext(ctx context.Context, patterns []
 
 	sort.Strings(results)
 	return results
+}
+
+func validLabelLengths(host string) bool {
+	for _, label := range strings.Split(host, ".") {
+		if len(label) > maxDNSLabelLength {
+			return false
+		}
+	}
+	return true
 }
 
 // Helper functions
