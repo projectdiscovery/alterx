@@ -61,8 +61,10 @@ func NewInput(inputURL string) (*Input, error) {
 			return nil, fmt.Errorf("input %v is not a valid url , skipping", inputURL)
 		}
 	}
+	// publicsuffix only knows lower case names and rejects the trailing dot
+	hostname := strings.ToLower(strings.TrimSuffix(URL.Hostname(), "."))
 	ivar := &Input{}
-	suffix, _ := publicsuffix.PublicSuffix(URL.Hostname())
+	suffix, _ := publicsuffix.PublicSuffix(hostname)
 	if strings.Contains(suffix, ".") {
 		ivar.ETLD = suffix
 		arr := strings.Split(suffix, ".")
@@ -70,10 +72,10 @@ func NewInput(inputURL string) (*Input, error) {
 	} else {
 		ivar.TLD = suffix
 	}
-	rootDomain, err := publicsuffix.EffectiveTLDPlusOne(URL.Hostname())
+	rootDomain, err := publicsuffix.EffectiveTLDPlusOne(hostname)
 	if err != nil {
 		// this happens if input domain does not have eTLD+1 at all ex: `.com` or `co.uk`
-		gologger.Warning().Msgf("input domain %v is eTLD/publicsuffix and not a valid domain name", URL.Hostname())
+		gologger.Warning().Msgf("input domain %v is eTLD/publicsuffix and not a valid domain name", hostname)
 		return ivar, nil
 	}
 	ivar.Root = rootDomain
@@ -83,7 +85,7 @@ func NewInput(inputURL string) (*Input, error) {
 		ivar.SLD = strings.TrimSuffix(rootDomain, "."+ivar.TLD)
 	}
 	// anything before root domain is subdomain
-	subdomainPrefix := strings.TrimSuffix(URL.Hostname(), rootDomain)
+	subdomainPrefix := strings.TrimSuffix(hostname, rootDomain)
 	subdomainPrefix = strings.TrimSuffix(subdomainPrefix, ".")
 	if strings.Contains(subdomainPrefix, ".") {
 		// this is a multi level subdomain
@@ -95,6 +97,6 @@ func NewInput(inputURL string) (*Input, error) {
 	} else {
 		ivar.Sub = subdomainPrefix
 	}
-	ivar.Suffix = strings.TrimPrefix(URL.Hostname(), ivar.Sub+".")
+	ivar.Suffix = strings.TrimPrefix(hostname, ivar.Sub+".")
 	return ivar, nil
 }
