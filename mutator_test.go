@@ -73,9 +73,10 @@ func TestExecuteDiscoverHonorsCancelledContext(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	mined, err := m.miner.Mine()
+	require.Len(t, m.miners, 1)
+	mined, err := m.miners[0].miner.Mine()
 	require.NoError(t, err)
-	require.NotEmpty(t, m.miner.GenerateFromPatterns(mined.Patterns))
+	require.NotEmpty(t, m.miners[0].miner.GenerateFromPatterns(mined.Patterns))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
