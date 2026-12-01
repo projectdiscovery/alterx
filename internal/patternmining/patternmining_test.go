@@ -72,7 +72,7 @@ func TestGenerateFromPatternsWithContext_Timeout(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
 	defer cancel()
-	time.Sleep(1 * time.Millisecond)
+	<-ctx.Done()
 
 	patterns := []string{
 		"(api|dev).example.com",
