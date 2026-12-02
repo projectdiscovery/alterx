@@ -1,9 +1,12 @@
 package alterx
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,6 +21,11 @@ var DefaultSiblings = parseSiblings(defaultSiblingsBin)
 // maxNumberStep bounds how far numbers already in a name are stepped.
 // Larger steps found no more names on the recall benchmark.
 const maxNumberStep = 3
+
+// maxOwnParts is how many of a root's most frequent parts are tried in each
+// part of its names. 100 found slightly more names at 100K guesses but fewer
+// at 10K on the recall benchmark.
+const maxOwnParts = 50
 
 var (
 	labelSeparator = regexp.MustCompile(`[.-]`)
@@ -97,7 +105,8 @@ func stepNumber(part string, delta int) (string, bool) {
 
 // emitSiblings yields the parent zones of each input, then swaps one part of
 // each input for its siblings, the most common sibling first across all
-// inputs, then steps numbers by small offsets. It reports false when ctx ends.
+// inputs, then steps numbers by small offsets, then swaps one part for the
+// most frequent parts of the same root. It reports false when ctx ends.
 func (m *Mutator) emitSiblings(ctx context.Context, results chan string) bool {
 	return m.walkSiblings(func(name string) bool {
 		select {
@@ -152,5 +161,40 @@ func (m *Mutator) walkSiblings(yield func(string) bool) bool {
 			}
 		}
 	}
+	own := topPartsByRoot(inputs, maxOwnParts)
+	for rank := range maxOwnParts {
+		for _, in := range inputs {
+			parts := own[in.root]
+			if rank >= len(parts) {
+				continue
+			}
+			for i, part := range in.parts {
+				if part != parts[rank] && !yield(in.with(i, parts[rank])) {
+					return false
+				}
+			}
+		}
+	}
 	return true
+}
+
+// topPartsByRoot returns, for each root, its n parts used by the most names.
+func topPartsByRoot(inputs []labelParts, n int) map[string][]string {
+	names := map[string]map[string]int{}
+	for _, in := range inputs {
+		if names[in.root] == nil {
+			names[in.root] = map[string]int{}
+		}
+		for _, part := range slices.Compact(slices.Sorted(slices.Values(in.parts))) {
+			names[in.root][part]++
+		}
+	}
+	top := make(map[string][]string, len(names))
+	for root, counts := range names {
+		parts := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
+			return cmp.Or(cmp.Compare(counts[b], counts[a]), cmp.Compare(a, b))
+		})
+		top[root] = parts[:min(n, len(parts))]
+	}
+	return top
 }

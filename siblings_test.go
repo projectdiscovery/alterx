@@ -44,8 +44,29 @@ func TestSiblingsBestFirstAcrossInputs(t *testing.T) {
 		"api-prod.example.com", "eu.web1.example.com",
 		"api-qa.example.com",
 		"us.web2.example.com", "us.web0.example.com", "us.web3.example.com", "us.web4.example.com",
-	}, got)
+	}, got[:8])
 	require.EqualValues(t, len(got), m.EstimateCount()-countPatternNames(t, m))
+}
+
+func TestOwnPartSwaps(t *testing.T) {
+	saved := DefaultSiblings
+	DefaultSiblings = map[string][]string{}
+	t.Cleanup(func() { DefaultSiblings = saved })
+
+	m, err := New(&Options{Domains: []string{"api-dev.example.com", "api-prod.example.com", "web.example.org"}, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	var got []string
+	m.walkSiblings(func(name string) bool {
+		got = append(got, name)
+		return true
+	})
+	// example.com ranks api (2 names) before dev and prod; example.org has
+	// only web, which is already every part of its one name.
+	require.Equal(t, []string{
+		"api-api.example.com", "api-api.example.com",
+		"dev-dev.example.com", "dev-prod.example.com", "api-dev.example.com",
+		"prod-dev.example.com", "api-prod.example.com", "prod-prod.example.com",
+	}, got)
 }
 
 func TestParents(t *testing.T) {
