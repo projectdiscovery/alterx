@@ -67,31 +67,25 @@ func unsafeToBytes(data string) []byte {
 	return unsafe.Slice(unsafe.StringData(data), len(data))
 }
 
-func getNValidateRootDomain(domains []string) (string, error) {
-	if len(domains) == 0 {
-		return "", fmt.Errorf("no domains provided")
-	}
-
-	var rootDomain string
-	// parse root domain from publicsuffix for first entry
+// groupByRootDomain groups non-empty domains by their registrable root domain.
+// Roots are returned in first-seen order so output stays deterministic.
+// Domains without a registrable root, such as localhost, are returned as
+// skipped so they can still feed default patterns.
+func groupByRootDomain(domains []string) (roots []string, groups map[string][]string, skipped []string) {
+	groups = map[string][]string{}
 	for _, domain := range domains {
 		if strings.TrimSpace(domain) == "" {
 			continue
 		}
-		if rootDomain == "" {
-			root, err := publicsuffix.EffectiveTLDPlusOne(domain)
-			if err != nil || root == "" {
-				return "", fmt.Errorf("failed to derive root domain from %v: %v", domain, err)
-			}
-			rootDomain = root
-		} else {
-			if domain != rootDomain && !strings.HasSuffix(domain, "."+rootDomain) {
-				return "", fmt.Errorf("domain %v does not have the same root domain as %v, only homogeneous domains are supported in discover mode", domain, rootDomain)
-			}
+		root, err := publicsuffix.EffectiveTLDPlusOne(domain)
+		if err != nil || root == "" {
+			skipped = append(skipped, domain)
+			continue
 		}
+		if _, ok := groups[root]; !ok {
+			roots = append(roots, root)
+		}
+		groups[root] = append(groups[root], domain)
 	}
-	if rootDomain == "" {
-		return "", fmt.Errorf("no valid domains found after filtering empty entries")
-	}
-	return rootDomain, nil
+	return roots, groups, skipped
 }

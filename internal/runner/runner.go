@@ -16,6 +16,7 @@ import (
 
 type Options struct {
 	Domains            goflags.StringSlice // Subdomains to use as base
+	Exclude            goflags.StringSlice // Names never emitted
 	Patterns           goflags.StringSlice // Input Patterns
 	Payloads           map[string][]string // Input Payloads/WordLists
 	Output             string
@@ -47,12 +48,13 @@ func ParseFlags() *Options {
 
 	flagSet.CreateGroup("input", "Input",
 		flagSet.StringSliceVarP(&opts.Domains, "list", "l", nil, "subdomains to use when creating permutations (stdin, comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
-		flagSet.StringSliceVarP(&opts.Patterns, "pattern", "p", nil, "custom permutation patterns input to generate (comma-seperated, file)", goflags.FileCommaSeparatedStringSliceOptions),
+		flagSet.StringSliceVarP(&opts.Patterns, "pattern", "p", nil, "custom permutation patterns input to generate (comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
+		flagSet.StringSliceVarP(&opts.Exclude, "exclude", "ex", nil, "names to never output, e.g. already resolved or tried (comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
 		flagSet.RuntimeMapVarP(&opts.wordlists, "payload", "pp", nil, "custom payload pattern input to replace/use in key=value format (-pp 'word=words.txt')"),
 	)
 
 	flagSet.CreateGroup("output", "Output",
-		flagSet.BoolVarP(&opts.Estimate, "estimate", "es", false, "estimate permutation count without generating payloads"),
+		flagSet.BoolVarP(&opts.Estimate, "estimate", "es", false, "estimate permutation count without generating payloads (excludes mined names)"),
 		flagSet.StringVarP(&opts.Output, "output", "o", "", "output file to write altered subdomain list"),
 		flagSet.SizeVarP(&maxFileSize, "max-size", "ms", "", "Max export data size (kb, mb, gb, tb) (default mb)"),
 		flagSet.BoolVarP(&opts.Verbose, "verbose", "v", false, "display verbose output"),
@@ -68,7 +70,7 @@ func ParseFlags() *Options {
 	)
 
 	flagSet.CreateGroup("pattern-mining", "Pattern Mining",
-		flagSet.StringVarP(&opts.Mode, "mode", "m", "default", "pattern mode: 'default' (user/default patterns), 'discover' (mined only), 'both' (combined)"),
+		flagSet.StringVarP(&opts.Mode, "mode", "m", "both", "pattern mode: 'both' (default and mined patterns), 'default' (user/default patterns only), 'discover' (mined only)"),
 		flagSet.IntVar(&opts.MinDistance, "min-distance", 2, "minimum levenshtein distance for clustering"),
 		flagSet.IntVar(&opts.MaxDistance, "max-distance", 10, "maximum levenshtein distance for clustering"),
 		flagSet.IntVar(&opts.PatternThreshold, "pattern-threshold", 500, "pattern threshold for filtering low-quality patterns"),

@@ -73,9 +73,10 @@ func TestExecuteDiscoverHonorsCancelledContext(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	mined, err := m.miner.Mine()
+	require.Len(t, m.miners, 1)
+	mined, err := m.miners[0].miner.Mine()
 	require.NoError(t, err)
-	require.NotEmpty(t, m.miner.GenerateFromPatterns(mined.Patterns))
+	require.NotEmpty(t, m.miners[0].miner.GenerateFromPatterns(mined.Patterns))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -307,4 +308,34 @@ func Test_Mutator_unknownPlaceholder(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestExcludeSkipsNamesBeforeLimit(t *testing.T) {
+	exclude := []string{"api-dev.scanme.sh", "API-LIB.scanme.sh", "api-prod.scanme.sh"}
+	m, err := New(&Options{
+		Domains:  []string{"api.scanme.sh"},
+		Patterns: []string{"{{sub}}-{{word}}.{{root}}"},
+		Payloads: testConfig.Payloads,
+		Exclude:  exclude,
+		Limit:    2,
+		MaxSize:  math.MaxInt,
+	})
+	require.NoError(t, err)
+	var buff bytes.Buffer
+	require.NoError(t, m.ExecuteWithWriter(&buff))
+	require.ElementsMatch(t, []string{"api-stage.scanme.sh", "api-wp.scanme.sh"}, strings.Fields(buff.String()))
+}
+
+func TestExcludeIgnoresCase(t *testing.T) {
+	m, err := New(&Options{
+		Domains:  []string{"api.scanme.sh"},
+		Patterns: []string{"API-{{word}}.{{root}}"},
+		Payloads: map[string][]string{"word": {"dev", "prod"}},
+		Exclude:  []string{"api-dev.scanme.sh"},
+		MaxSize:  math.MaxInt,
+	})
+	require.NoError(t, err)
+	var buff bytes.Buffer
+	require.NoError(t, m.ExecuteWithWriter(&buff))
+	require.Equal(t, []string{"API-prod.scanme.sh"}, strings.Fields(buff.String()))
 }
