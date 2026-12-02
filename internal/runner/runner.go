@@ -16,6 +16,7 @@ import (
 
 type Options struct {
 	Domains            goflags.StringSlice // Subdomains to use as base
+	Exclude            goflags.StringSlice // Names never emitted
 	Patterns           goflags.StringSlice // Input Patterns
 	Payloads           map[string][]string // Input Payloads/WordLists
 	Output             string
@@ -48,6 +49,7 @@ func ParseFlags() *Options {
 	flagSet.CreateGroup("input", "Input",
 		flagSet.StringSliceVarP(&opts.Domains, "list", "l", nil, "subdomains to use when creating permutations (stdin, comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
 		flagSet.StringSliceVarP(&opts.Patterns, "pattern", "p", nil, "custom permutation patterns input to generate (comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
+		flagSet.StringSliceVarP(&opts.Exclude, "exclude", "ex", nil, "names to never output, e.g. already resolved or tried (comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
 		flagSet.RuntimeMapVarP(&opts.wordlists, "payload", "pp", nil, "custom payload pattern input to replace/use in key=value format (-pp 'word=words.txt')"),
 	)
 

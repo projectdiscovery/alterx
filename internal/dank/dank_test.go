@@ -100,7 +100,7 @@ func TestGenerateAtFixedLengthWithContext_Timeout(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
 	defer cancel()
-	time.Sleep(1 * time.Millisecond) // Ensure timeout is expired
+	<-ctx.Done()
 
 	_, err := encoder.GenerateAtFixedLengthWithContext(ctx, 5)
 	require.Error(t, err)

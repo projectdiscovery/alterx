@@ -42,6 +42,9 @@ type Options struct {
 	Patterns []string
 	// Limits output results (0 = no limit)
 	Limit int
+	// Exclude lists names never emitted, such as names already resolved or
+	// tried in an earlier round. They do not count toward Limit.
+	Exclude []string
 	// Enrich when true alterx extra possible words from input
 	// and adds them to default payloads word,number
 	Enrich bool
@@ -304,7 +307,7 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 		atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
 	}()
 
-	if !DedupeResults {
+	if !DedupeResults && len(m.Options.Exclude) == 0 {
 		return results
 	}
 
@@ -314,6 +317,10 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 	go func() {
 		defer close(out)
 		seen := make(map[string]struct{})
+		excluded := make(map[string]struct{}, len(m.Options.Exclude))
+		for _, name := range m.Options.Exclude {
+			excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -327,7 +334,12 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 				if _, dup := seen[val]; dup {
 					continue
 				}
-				seen[val] = struct{}{}
+				if _, skip := excluded[strings.ToLower(val)]; skip {
+					continue
+				}
+				if DedupeResults {
+					seen[val] = struct{}{}
+				}
 				select {
 				case <-ctx.Done():
 					for range results {

@@ -27,6 +27,7 @@ func main() {
 	// Build alterx options with all modes supported
 	alterOpts := alterx.Options{
 		Domains:          cliOpts.Domains,
+		Exclude:          cliOpts.Exclude,
 		Patterns:         cliOpts.Patterns,
 		Payloads:         cliOpts.Payloads,
 		Limit:            cliOpts.Limit,
