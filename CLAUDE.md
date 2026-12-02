@@ -123,6 +123,7 @@ replacer.go                 # Template variable replacement
 config.go                   # Default patterns and payloads
 siblings.go, siblings.txt   # Parent zones, learned token siblings (dev/prod, us/eu) and number steps
 util.go                     # Helper functions
+scripts/learn_tables.py     # Rebuilds the word list and siblings.txt from Chaos
 ```
 
 ## Key Concepts
