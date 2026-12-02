@@ -66,6 +66,18 @@ func (l labelParts) with(i int, part string) string {
 	return b.String() + "." + l.root
 }
 
+// parents returns the zones between the name and its root, nearest first:
+// a.b.c.example.com gives b.c.example.com and c.example.com.
+func (l labelParts) parents() []string {
+	var zones []string
+	for j, sep := range l.separators {
+		if sep == "." {
+			zones = append(zones, labelParts{parts: l.parts[j+1:], separators: l.separators[j+1:], root: l.root}.with(-1, ""))
+		}
+	}
+	return zones
+}
+
 // stepNumber shifts the first number in part by delta, keeping zero padding.
 func stepNumber(part string, delta int) (string, bool) {
 	loc := digitRun.FindStringIndex(part)
@@ -83,9 +95,9 @@ func stepNumber(part string, delta int) (string, bool) {
 	return part[:loc[0]] + digits + part[loc[1]:], true
 }
 
-// emitSiblings swaps one part of each input for its siblings, the most common
-// sibling first across all inputs, then steps numbers by small offsets. It
-// reports false when ctx ends.
+// emitSiblings yields the parent zones of each input, then swaps one part of
+// each input for its siblings, the most common sibling first across all
+// inputs, then steps numbers by small offsets. It reports false when ctx ends.
 func (m *Mutator) emitSiblings(ctx context.Context, results chan string) bool {
 	return m.walkSiblings(func(name string) bool {
 		select {
@@ -104,6 +116,15 @@ func (m *Mutator) walkSiblings(yield func(string) bool) bool {
 	inputs := make([]labelParts, 0, len(m.Inputs))
 	for _, v := range m.Inputs {
 		inputs = append(inputs, newLabelParts(v))
+	}
+	// Parent zones are few and, on the recall benchmark, the most likely
+	// names to exist, so they go first.
+	for _, in := range inputs {
+		for _, parent := range in.parents() {
+			if !yield(parent) {
+				return false
+			}
+		}
 	}
 	for rank, more := 0, true; more; rank++ {
 		more = false

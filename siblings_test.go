@@ -40,11 +40,18 @@ func TestSiblingsBestFirstAcrossInputs(t *testing.T) {
 		return true
 	})
 	require.Equal(t, []string{
+		"web1.example.com",
 		"api-prod.example.com", "eu.web1.example.com",
 		"api-qa.example.com",
 		"us.web2.example.com", "us.web0.example.com", "us.web3.example.com", "us.web4.example.com",
 	}, got)
 	require.EqualValues(t, len(got), m.EstimateCount()-countPatternNames(t, m))
+}
+
+func TestParents(t *testing.T) {
+	m, err := New(&Options{Domains: []string{"a.b-c.d.example.co.uk"}, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	require.Equal(t, []string{"b-c.d.example.co.uk", "d.example.co.uk"}, newLabelParts(m.Inputs[0]).parents())
 }
 
 func TestCustomPatternsEmitNoSiblings(t *testing.T) {
