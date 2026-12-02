@@ -208,8 +208,8 @@ func TestNewTrailingDotDomains(t *testing.T) {
 			require.Equal(t, []string{"api-1.example.com", "api-2.example.com"}, m.Options.Domains)
 			require.Equal(t, []string{"api-1.example.com.", "api-2.example.com."}, domains)
 			if mode != "default" {
-				require.NotNil(t, m.miner)
-				require.Equal(t, "example.com", m.rootDomain)
+				require.Len(t, m.miners, 1)
+				require.Equal(t, "example.com", m.miners[0].root)
 			}
 		})
 	}
