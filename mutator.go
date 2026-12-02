@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -233,78 +232,21 @@ func (m *Mutator) SaveRules(filename string) error {
 }
 
 // Execute calculates all permutations using input wordlist and patterns
-// and writes them to a string channel
+// and writes them to a string channel. Output is ordered best first, so a
+// -limit keeps the likeliest names: mined patterns by density, then the
+// configured patterns in order, each across all inputs.
 func (m *Mutator) Execute(ctx context.Context) <-chan string {
 	results := make(chan string, 100)
-	wg := &sync.WaitGroup{}
-
 	now := time.Now()
 
-	if len(m.miners) > 0 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-
-			seen := make(map[string]bool)
-			for _, sub := range m.Options.Domains {
-				seen[sub] = true
-			}
-			for _, rm := range m.miners {
-				// Mine takes no context, so stop between roots once cancelled.
-				if ctx.Err() != nil {
-					return
-				}
-				gologger.Info().Msgf("Running pattern mining for %s...", rm.root)
-				result, err := rm.miner.Mine()
-				if err != nil {
-					gologger.Error().Msgf("pattern mining failed for %s: %v", rm.root, err)
-					continue
-				}
-				rm.result = result
-				gologger.Info().Msgf("Discovered %d patterns for %s", len(result.Patterns), rm.root)
-
-				for _, subdomain := range rm.miner.GenerateFromPatternsWithContext(ctx, result.Patterns) {
-					if seen[subdomain] {
-						continue
-					}
-					seen[subdomain] = true
-					select {
-					case <-ctx.Done():
-						return
-					case results <- subdomain:
-					}
-				}
-			}
-		}()
-	}
-
-	if len(m.Inputs) > 0 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for _, v := range m.Inputs {
-				varMap := getSampleMap(v.GetMap(), m.Options.Payloads)
-				for _, pattern := range m.Options.Patterns {
-					if err := checkMissing(pattern, varMap); err == nil {
-						statement := Replace(pattern, v.GetMap())
-						select {
-						case <-ctx.Done():
-							return
-						default:
-							m.clusterBomb(ctx, statement, results)
-						}
-					} else {
-						gologger.Warning().Msgf("%v : failed to evaluate pattern %v. skipping", err.Error(), pattern)
-					}
-				}
-			}
-		}()
-	}
-
 	go func() {
-		wg.Wait()
-		close(results)
-		atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
+		defer func() {
+			close(results)
+			atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
+		}()
+		if m.emitMined(ctx, results) {
+			m.emitPatterns(ctx, results)
+		}
 	}()
 
 	if !DedupeResults && len(m.Options.Exclude) == 0 {
@@ -611,4 +553,92 @@ func (m *Mutator) PayloadCount() int {
 func (m *Mutator) Time() string {
 	duration := time.Duration(atomic.LoadInt64(&m.timeTaken))
 	return fmt.Sprintf("%.4fs", duration.Seconds())
+}
+
+// minedPattern is one mined pattern with the density used to rank it.
+type minedPattern struct {
+	miner   *rootMiner
+	pattern string
+	density float64
+}
+
+// emitMined mines every root and sends mined names, densest pattern first.
+// Density is observed names over generated names, so tight patterns that
+// explain many inputs come before broad ones. It reports false when ctx ends.
+func (m *Mutator) emitMined(ctx context.Context, results chan<- string) bool {
+	var ranked []minedPattern
+	for _, rm := range m.miners {
+		// Mine takes no context, so stop between roots once cancelled.
+		if ctx.Err() != nil {
+			return false
+		}
+		gologger.Info().Msgf("Running pattern mining for %s...", rm.root)
+		result, err := rm.miner.Mine()
+		if err != nil {
+			gologger.Error().Msgf("pattern mining failed for %s: %v", rm.root, err)
+			continue
+		}
+		rm.result = result
+		gologger.Info().Msgf("Discovered %d patterns for %s", len(result.Patterns), rm.root)
+		for _, pattern := range result.Patterns {
+			ranked = append(ranked, minedPattern{miner: rm, pattern: pattern, density: patternDensity(result.Metadata[pattern])})
+		}
+	}
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].density > ranked[j].density })
+
+	seen := make(map[string]struct{}, len(m.Options.Domains))
+	for _, sub := range m.Options.Domains {
+		seen[sub] = struct{}{}
+	}
+	for _, mp := range ranked {
+		for _, subdomain := range mp.miner.miner.GenerateFromPatternsWithContext(ctx, []string{mp.pattern}) {
+			if _, ok := seen[subdomain]; ok {
+				continue
+			}
+			seen[subdomain] = struct{}{}
+			select {
+			case <-ctx.Done():
+				return false
+			case results <- subdomain:
+			}
+		}
+	}
+	return ctx.Err() == nil
+}
+
+// emitPatterns expands each configured pattern across all inputs before
+// moving to the next, so pattern order is output order.
+func (m *Mutator) emitPatterns(ctx context.Context, results chan string) {
+	for _, pattern := range m.Options.Patterns {
+		for _, v := range m.Inputs {
+			if ctx.Err() != nil {
+				return
+			}
+			varMap := getSampleMap(v.GetMap(), m.Options.Payloads)
+			if err := checkMissing(pattern, varMap); err != nil {
+				gologger.Warning().Msgf("%v : failed to evaluate pattern %v. skipping", err.Error(), pattern)
+				continue
+			}
+			m.clusterBomb(ctx, Replace(pattern, v.GetMap()), results)
+		}
+	}
+}
+
+func patternDensity(meta map[string]interface{}) float64 {
+	size, nwords := metaNumber(meta["cluster_size"]), metaNumber(meta["nwords"])
+	if size <= 0 || nwords <= 0 {
+		return 0
+	}
+	return size / nwords
+}
+
+// metaNumber reads a numeric metadata value; the miner stores both int and int64.
+func metaNumber(v interface{}) float64 {
+	switch n := v.(type) {
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	}
+	return 0
 }
