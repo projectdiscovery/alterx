@@ -37,7 +37,9 @@
 - **Configurable Patterns**
 - **Pattern Mining** - Automatically discover subdomain patterns (Go port of [Regulator](https://github.com/cramppet/regulator))
 - STDIN / List input
-- Multiple operation modes (default, discover, both)
+- Multiple operation modes: `both` (default patterns plus patterns mined from the input, the default), `default`, `discover`
+
+Pass `-m default` to skip mining for large input lists or to use only the patterns supplied with `-p`.
 
 ## Installation
 To install alterx, you need to have Golang 1.26.10 installed on your system. You can download Golang from [here](https://go.dev/doc/install). After installing Golang, you can use the following command to install alterx:
@@ -89,7 +91,7 @@ INPUT:
    -ex, -exclude string[] names to never output, e.g. already resolved or tried (comma-separated, file)
 
 OUTPUT:
-   -es, -estimate      estimate permutation count without generating payloads
+   -es, -estimate      estimate permutation count without generating payloads (excludes mined names)
    -o, -output string  output file to write altered subdomain list
    -ms, -max-size int  Max export data size (kb, mb, gb, tb) (default mb)
    -v, -verbose        display verbose output

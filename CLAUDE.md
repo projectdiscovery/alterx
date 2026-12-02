@@ -154,7 +154,7 @@ Generates all combinations of payloads across variables:
 
 ## Pattern Mining Modes
 
-**Default Mode** (`-m default` or omit):
+**Default Mode** (`-m default`; also the library default when `Options.Mode` is empty):
 - Original alterx behavior
 - Uses user-defined or default patterns from config
 
@@ -163,7 +163,7 @@ Generates all combinations of payloads across variables:
 - Discovers patterns from input domains
 - Generates subdomains based only on mined patterns
 
-**Both Mode** (`-m both`):
+**Both Mode** (`-m both`, the CLI default):
 - Combines user-defined and mined patterns
 - Deduplicates results across both sources
 - Best for maximum coverage
