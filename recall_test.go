@@ -5,11 +5,14 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"testing"
@@ -32,13 +35,12 @@ const (
 // TestRecall hides half of the names of each root domain in a fixed Chaos
 // sample, generates from the other half, and checks the share of hidden names
 // found within each budget against the committed baseline. No DNS is used.
-// Mining makes it slow, so it runs only with ALTERX_RECALL=1. Add
+// Mining makes it slow, so it runs only with ALTERX_RECALL=1, or
+// ALTERX_RECALL=holdout for the larger set that tuning never looks at. Add
 // ALTERX_RECALL_UPDATE=1 to write a new baseline after improving recall.
 func TestRecall(t *testing.T) {
-	if os.Getenv("ALTERX_RECALL") == "" {
-		t.Skip("set ALTERX_RECALL=1 to run the recall benchmark")
-	}
-	groups := loadRecallDataset(t, filepath.Join(recallDir, "chaos.txt.gz"))
+	set := recallSet(t, "ALTERX_RECALL")
+	groups := loadRecallDataset(t, filepath.Join(recallDir, set+".txt.gz"))
 
 	hits := make([]int, len(recallBudgets))
 	hidden := 0
@@ -56,7 +58,7 @@ func TestRecall(t *testing.T) {
 	}
 	t.Logf("recall over %d roots, %d hidden names: %v", len(groups), hidden, got)
 
-	baselinePath := filepath.Join(recallDir, "baseline.json")
+	baselinePath := filepath.Join(recallDir, set+".baseline.json")
 	if os.Getenv("ALTERX_RECALL_UPDATE") != "" {
 		data, err := json.MarshalIndent(got, "", "  ")
 		require.NoError(t, err)
@@ -64,12 +66,88 @@ func TestRecall(t *testing.T) {
 		return
 	}
 	data, err := os.ReadFile(baselinePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Logf("no %s yet, nothing to compare", baselinePath)
+		return
+	}
 	require.NoError(t, err)
 	var want map[string]float64
 	require.NoError(t, json.Unmarshal(data, &want))
 	for budget, base := range want {
 		require.GreaterOrEqual(t, got[budget], base-recallTolerance, "recall at %s names dropped below the baseline", budget)
 	}
+}
+
+// TestRecallRounds reports cumulative recall over feedback rounds: each round
+// adds the hidden names found so far to the inputs and skips every name already
+// guessed, as -exclude does. It only reports. Run it with ALTERX_RECALL_ROUNDS=1
+// or ALTERX_RECALL_ROUNDS=holdout.
+func TestRecallRounds(t *testing.T) {
+	set := recallSet(t, "ALTERX_RECALL_ROUNDS")
+	groups := loadRecallDataset(t, filepath.Join(recallDir, set+".txt.gz"))
+	const rounds = 3
+	for _, budget := range recallBudgets {
+		found := make([]int, rounds)
+		hidden := 0
+		for _, root := range sortedKeys(groups) {
+			known, unseen := splitKnownHidden(groups[root])
+			hidden += len(unseen)
+			for r, n := range roundHits(t, known, unseen, budget, rounds) {
+				found[r] += n
+			}
+		}
+		for r, n := range found {
+			t.Logf("%d guesses per round, after round %d: recall %.4f", budget, r+1, float64(n)/float64(hidden))
+		}
+	}
+}
+
+// roundHits returns the cumulative hidden names found after each round.
+func roundHits(t *testing.T, known []string, hidden map[string]struct{}, budget, rounds int) []int {
+	inputs := slices.Clone(known)
+	tried := map[string]struct{}{}
+	for _, name := range known {
+		tried[name] = struct{}{}
+	}
+	found := make([]int, rounds)
+	total := 0
+	for r := range rounds {
+		m, err := New(&Options{Domains: inputs, Mode: "both", MaxSize: math.MaxInt})
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(context.Background())
+		emitted := 0
+		for name := range m.Execute(ctx) {
+			if _, ok := tried[name]; ok {
+				continue
+			}
+			tried[name] = struct{}{}
+			emitted++
+			if _, ok := hidden[name]; ok {
+				inputs = append(inputs, name)
+				total++
+			}
+			if emitted == budget {
+				cancel()
+			}
+		}
+		cancel()
+		found[r] = total
+	}
+	return found
+}
+
+// recallSet returns the dataset named by env, where 1 means the default set,
+// and skips the test when env is unset.
+func recallSet(t *testing.T, env string) string {
+	switch v := os.Getenv(env); v {
+	case "":
+		t.Skipf("set %s=1 to run the recall benchmark", env)
+	case "1":
+		return "chaos"
+	default:
+		return v
+	}
+	return ""
 }
 
 // recallHits returns how many hidden names appear within each budget.
