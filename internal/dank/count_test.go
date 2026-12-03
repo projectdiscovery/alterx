@@ -1,0 +1,28 @@
+package dank
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestCountWordsMatchesNumWords(t *testing.T) {
+	patterns := []string{
+		"a",
+		"(api|dev)",
+		"(api|dev)?",
+		"(a|ab)(c|bc)",
+		"web[0-3]",
+		"(rescomp)(-[1-2][0-9])(-[1-3][0-9][0-9])",
+		"(sr|srwc)(([1-2][0-9])|(-dh))((-1?[1-6]?[0-9]?)|(-a|-b|-c))",
+		"\\*(x|y)",
+		"((a|b)?(c|d)?)",
+	}
+	for _, p := range patterns {
+		want := NewDankEncoder(p, 256).NumWords(1, 256)
+		for _, limit := range []int{1, 5, 50, 1000, 100000} {
+			got := CountWords(p, limit)
+			require.EqualValues(t, min(want, int64(limit)), got, "%s at limit %d", p, limit)
+		}
+	}
+}
