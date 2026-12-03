@@ -103,7 +103,8 @@ func stepNumber(part string, delta int) (string, bool) {
 	return part[:loc[0]] + digits + part[loc[1]:], true
 }
 
-// emitSiblings yields the parent zones of each input, then swaps one part of
+// emitSiblings yields the parent zones of each input, then the names of
+// other input roots under each root, then swaps one part of
 // each input for its siblings, the most common sibling first across all
 // inputs, then steps numbers by small offsets, then swaps one part for the
 // most frequent parts of the same root. It reports false when ctx ends.
@@ -134,6 +135,9 @@ func (m *Mutator) walkSiblings(yield func(string) bool) bool {
 				return false
 			}
 		}
+	}
+	if !m.walkOtherRoots(yield) {
+		return false
 	}
 	for rank, more := 0, true; more; rank++ {
 		more = false
@@ -197,4 +201,39 @@ func topPartsByRoot(inputs []labelParts, n int) map[string][]string {
 		top[root] = parts[:min(n, len(parts))]
 	}
 	return top
+}
+
+// walkOtherRoots yields, under each root, the prefixes the other roots of the
+// input have and it lacks. Several roots in one input usually belong to one
+// organisation, which reuses names across its roots; on the recall benchmark
+// this also gained a little on roots of unrelated organisations.
+func (m *Mutator) walkOtherRoots(yield func(string) bool) bool {
+	byRoot := map[string]map[string]bool{}
+	var prefixes []string
+	seen := map[string]bool{}
+	for _, v := range m.Inputs {
+		prefix := strings.TrimSuffix(v.Sub+"."+v.Suffix, "."+v.Root)
+		if v.Sub == "" || prefix == "" {
+			continue
+		}
+		if byRoot[v.Root] == nil {
+			byRoot[v.Root] = map[string]bool{}
+		}
+		byRoot[v.Root][prefix] = true
+		if !seen[prefix] {
+			seen[prefix] = true
+			prefixes = append(prefixes, prefix)
+		}
+	}
+	if len(byRoot) < 2 {
+		return true
+	}
+	for _, root := range slices.Sorted(maps.Keys(byRoot)) {
+		for _, prefix := range prefixes {
+			if !byRoot[root][prefix] && !yield(prefix+"."+root) {
+				return false
+			}
+		}
+	}
+	return true
 }

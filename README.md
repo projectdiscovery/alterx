@@ -38,6 +38,7 @@
 - **Learned token siblings** - swaps `dev`/`prod`, `us`/`eu` and steps numbers, using a table learned from public subdomain data
 - **Parent zones** - `a.b.example.com` also yields `b.example.com`
 - **Own-part swaps** - swaps each part of a name for the most frequent parts of the same root
+- **Cross-root names** - with several roots in the input, `api.example.com` also yields `api.example.net`
 - **Pattern Mining** - Automatically discover subdomain patterns (Go port of [Regulator](https://github.com/cramppet/regulator))
 - STDIN / List input
 - Multiple operation modes: `both` (default patterns plus patterns mined from the input, the default), `default`, `discover`

@@ -64,13 +64,26 @@ func TestOwnPartSwaps(t *testing.T) {
 		got = append(got, name)
 		return true
 	})
-	// example.com ranks api (2 names) before dev and prod; example.org has
-	// only web, which is already every part of its one name.
+	// After the other roots' names, example.com ranks api (2 names) before
+	// dev and prod; example.org has only web, which is already every part of
+	// its one name.
 	require.Equal(t, []string{
+		"web.example.com", "api-dev.example.org", "api-prod.example.org",
 		"api-api.example.com", "api-api.example.com",
 		"dev-dev.example.com", "dev-prod.example.com", "api-dev.example.com",
 		"prod-dev.example.com", "api-prod.example.com", "prod-prod.example.com",
 	}, got)
+}
+
+func TestOtherRoots(t *testing.T) {
+	m, err := New(&Options{Domains: []string{"api.example.com", "a.b.example.com", "example.com", "api.example.net", "www.example.net"}, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	var got []string
+	m.walkOtherRoots(func(name string) bool {
+		got = append(got, name)
+		return true
+	})
+	require.Equal(t, []string{"www.example.com", "a.b.example.net"}, got)
 }
 
 func TestParents(t *testing.T) {
