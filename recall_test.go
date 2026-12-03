@@ -117,6 +117,11 @@ func roundHits(t *testing.T, known []string, hidden map[string]struct{}, budget,
 		ctx, cancel := context.WithCancel(context.Background())
 		emitted := 0
 		for name := range m.Execute(ctx) {
+			// Names already buffered when cancel runs still arrive; drain
+			// them without counting past the budget.
+			if emitted == budget {
+				continue
+			}
 			if _, ok := tried[name]; ok {
 				continue
 			}
