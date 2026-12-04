@@ -17,6 +17,17 @@ func TestCountWordsMatchesNumWords(t *testing.T) {
 		"(sr|srwc)(([1-2][0-9])|(-dh))((-1?[1-6]?[0-9]?)|(-a|-b|-c))",
 		"\\*(x|y)",
 		"((a|b)?(c|d)?)",
+		"a+",
+		"a*",
+		"(a)+",
+		"(a|aa)+",
+		"(ab)*",
+		"x(a|aa)*y",
+		"(a|)+",
+		"web[0-1]+",
+		"[0-9]+",
+		"(api|dev)-[0-9]+",
+		"(a|b)*",
 	}
 	for _, p := range patterns {
 		want := NewDankEncoder(p, 256).NumWords(1, 256)
