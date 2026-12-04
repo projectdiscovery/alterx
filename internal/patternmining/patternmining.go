@@ -143,8 +143,7 @@ func (m *Miner) Mine() (*Result, error) {
 				continue
 			}
 			subdomainPattern := strings.TrimSuffix(pattern, "."+m.opts.Target)
-			if m.isGoodRule(subdomainPattern, len(closure)) {
-				nwords := dank.NewDankEncoder(m.preparePattern(subdomainPattern), 256).NumWords(1, 256)
+			if nwords, ok := m.isGoodRule(subdomainPattern, len(closure)); ok {
 				ratio := float64(0)
 				if len(closure) > 0 {
 					ratio = float64(nwords) / float64(len(closure))
@@ -176,8 +175,7 @@ func (m *Miner) Mine() (*Result, error) {
 		// Try ngram as simple prefix
 		rUn, _ := m.closureToRegex(false, keys)
 		rEsc, _ := m.closureToRegex(true, keys)
-		if m.isGoodRule(rEsc, len(keys)) {
-			nwords := dank.NewDankEncoder(m.preparePattern(rEsc), 256).NumWords(1, 256)
+		if nwords, ok := m.isGoodRule(rEsc, len(keys)); ok {
 			ratio := float64(0)
 			if len(keys) > 0 {
 				ratio = float64(nwords) / float64(len(keys))
@@ -202,7 +200,7 @@ func (m *Miner) Mine() (*Result, error) {
 			rUn, _ := m.closureToRegex(false, keys2)
 			rEsc, _ := m.closureToRegex(true, keys2)
 
-			if m.isGoodRule(rEsc, len(keys2)) {
+			if nwords, ok := m.isGoodRule(rEsc, len(keys2)); ok {
 				// Avoid redundant prefixes
 				if last == "" || !strings.HasPrefix(prefix, last) {
 					last = prefix
@@ -210,7 +208,6 @@ func (m *Miner) Mine() (*Result, error) {
 					continue
 				}
 
-				nwords := dank.NewDankEncoder(m.preparePattern(rEsc), 256).NumWords(1, 256)
 				ratio := float64(0)
 				if len(keys2) > 0 {
 					ratio = float64(nwords) / float64(len(keys2))
@@ -236,8 +233,7 @@ func (m *Miner) Mine() (*Result, error) {
 						rUn, _ := m.closureToRegex(false, closure)
 						rEsc, _ := m.closureToRegex(true, closure)
 
-						if m.isGoodRule(rEsc, len(closure)) {
-							nwords := dank.NewDankEncoder(m.preparePattern(rEsc), 256).NumWords(1, 256)
+						if nwords, ok := m.isGoodRule(rEsc, len(closure)); ok {
 							ratio := float64(0)
 							if len(closure) > 0 {
 								ratio = float64(nwords) / float64(len(closure))
@@ -463,15 +459,18 @@ func validLabelLengths(host string) bool {
 
 // Helper functions
 
-func (m *Miner) isGoodRule(regex string, nkeys int) bool {
+// isGoodRule reports whether a rule generating names from nkeys inputs is
+// specific enough to keep, and how many names it generates. The count is
+// exact whenever the rule is kept.
+func (m *Miner) isGoodRule(regex string, nkeys int) (int64, bool) {
 	nwords := m.countWords(regex, nkeys)
 	if nwords < int64(m.opts.PatternThreshold) {
-		return true
+		return nwords, true
 	}
 	if nkeys == 0 {
-		return false
+		return nwords, false
 	}
-	return float64(nwords)/float64(nkeys) < m.opts.QualityRatio
+	return nwords, float64(nwords)/float64(nkeys) < m.opts.QualityRatio
 }
 
 // maxCountLimit bounds how many names countWords holds in memory; only an
