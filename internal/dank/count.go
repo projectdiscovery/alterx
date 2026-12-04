@@ -6,37 +6,67 @@ package dank
 // billions of names took most of the mining time, while callers only need to
 // know whether the count stays under a threshold.
 //
-// It parses regex exactly like fromRegex. A part that reaches the limit lets
-// the whole regex reach it, since concatenation with a non-empty set,
-// alternation and ? never shrink a set.
+// It parses regex exactly like fromRegex. When no name can exceed 256 bytes,
+// a part that reaches the limit lets the whole regex reach it, since
+// concatenation with a non-empty set, alternation and ? never shrink a set.
+// Longer names are not counted, so a pattern that can produce them is counted
+// by the DFA instead.
 func CountWords(regex string, limit int) int {
-	words, ok := expand(preprocessRegex(regex), limit+1)
+	pattern := preprocessRegex(regex)
+	if n, ok := maxLen(pattern); !ok || n > 256 {
+		return int(min(NewDankEncoder(regex, 256).NumWords(1, 256), int64(limit)))
+	}
+	words, ok := expand(pattern, limit+1)
 	if !ok {
 		return limit
 	}
 	n := 0
 	for w := range words {
-		if w != "" && len(w) <= 256 {
+		if w != "" {
 			n++
 		}
 	}
 	return min(n, limit)
 }
 
-// expand returns the set of strings pattern matches, or false once it holds
-// more than max strings. A repeat (* or +) holds every concatenation of its
-// strings up to 256 bytes, which stays small only for a few short strings.
-func expand(pattern string, max int) (map[string]struct{}, bool) {
+// maxLen returns the length of the longest string pattern matches, counting a
+// repeat as at most 256 bytes as expand does, or false if it cannot be parsed.
+func maxLen(pattern string) (int, bool) {
 	switch {
-	case pattern == "":
-		return map[string]struct{}{"": {}}, true
-	case len(pattern) == 1:
-		return map[string]struct{}{pattern: {}}, true
+	case len(pattern) <= 1:
+		return len(pattern), true
 	case len(pattern) == 2 && pattern[0] == '\\':
-		return map[string]struct{}{pattern[1:]: {}}, true
+		return 1, true
 	}
+	optionPos, concatPos := split(pattern)
+	switch {
+	case optionPos >= 0:
+		left, ok := maxLen(pattern[:optionPos])
+		right, ok2 := maxLen(pattern[optionPos+1:])
+		return max(left, right), ok && ok2
+	case concatPos > 0:
+		left, ok := maxLen(pattern[:concatPos])
+		right, ok2 := maxLen(pattern[concatPos:])
+		return left + right, ok && ok2
+	}
+	switch pattern[len(pattern)-1] {
+	case '?':
+		return maxLen(pattern[:len(pattern)-1])
+	case '*', '+':
+		_, ok := maxLen(pattern[:len(pattern)-1])
+		return 256, ok
+	}
+	if pattern[0] == '(' && pattern[len(pattern)-1] == ')' {
+		return maxLen(pattern[1 : len(pattern)-1])
+	}
+	return 0, false
+}
 
-	optionPos, concatPos, depth := -1, -1, 0
+// split returns the positions of the rightmost top-level | and of the start
+// of the rightmost top-level concatenated part, or -1 for none.
+func split(pattern string) (optionPos, concatPos int) {
+	optionPos, concatPos = -1, -1
+	depth := 0
 	for i := 0; i < len(pattern); i++ {
 		switch pattern[i] {
 		case '\\':
@@ -62,6 +92,23 @@ func expand(pattern string, max int) (map[string]struct{}, bool) {
 			}
 		}
 	}
+	return optionPos, concatPos
+}
+
+// expand returns the set of strings pattern matches, or false once it holds
+// more than max strings. A repeat (* or +) holds every concatenation of its
+// strings up to 256 bytes, which stays small only for a few short strings.
+func expand(pattern string, max int) (map[string]struct{}, bool) {
+	switch {
+	case pattern == "":
+		return map[string]struct{}{"": {}}, true
+	case len(pattern) == 1:
+		return map[string]struct{}{pattern: {}}, true
+	case len(pattern) == 2 && pattern[0] == '\\':
+		return map[string]struct{}{pattern[1:]: {}}, true
+	}
+
+	optionPos, concatPos := split(pattern)
 
 	switch {
 	case optionPos >= 0:
