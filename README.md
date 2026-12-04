@@ -37,7 +37,9 @@
 - **Configurable Patterns**
 - **Pattern Mining** - Automatically discover subdomain patterns (Go port of [Regulator](https://github.com/cramppet/regulator))
 - STDIN / List input
-- Multiple operation modes (default, discover, both)
+- Multiple operation modes: `both` (default patterns plus patterns mined from the input, the default), `default`, `discover`
+
+Pass `-m default` to skip mining for large input lists or to use only the patterns supplied with `-p`.
 
 ## Installation
 To install alterx, you need to have Golang 1.26.10 installed on your system. You can download Golang from [here](https://go.dev/doc/install). After installing Golang, you can use the following command to install alterx:
@@ -86,9 +88,10 @@ INPUT:
    -l, -list string[]     subdomains to use when creating permutations (stdin, comma-separated, file)
    -p, -pattern string[]  custom permutation patterns input to generate (comma-separated, file)
    -pp, -payload value    custom payload pattern input to replace/use in key=value format (-pp 'word=words.txt')
+   -ex, -exclude string[] names to never output, e.g. already resolved or tried (comma-separated, file)
 
 OUTPUT:
-   -es, -estimate      estimate permutation count without generating payloads
+   -es, -estimate      estimate permutation count without generating payloads (excludes mined names)
    -o, -output string  output file to write altered subdomain list
    -ms, -max-size int  Max export data size (kb, mb, gb, tb) (default mb)
    -v, -verbose        display verbose output
@@ -272,6 +275,19 @@ $ chaos -d tesla.com | alterx -ai -ai-provider anthropic -ai-model claude-haiku-
 $ chaos -d tesla.com | alterx -ai -ai-provider openai -ai-model gpt-5-mini
 $ chaos -d tesla.com | alterx -ai -ai-provider ollama -ai-model qwen3
 $ chaos -d tesla.com | alterx -ai -ai-base-url https://generativelanguage.googleapis.com/v1beta/openai -ai-model gemini-2.5-flash
+```
+
+### Feedback rounds
+
+Names that resolve are better input than the names they came from. Feed them back and use `-exclude` so each round outputs only names not tried yet; `-limit` counts only those.
+
+```console
+$ subfinder -d example.com -silent > known.txt
+$ cp known.txt tried.txt
+$ alterx -l known.txt -exclude tried.txt -limit 100000 -silent > round.txt
+$ dnsx -l round.txt -silent >> known.txt
+$ cat round.txt >> tried.txt
+# repeat the last three commands
 ```
 
 **For more information, please checkout the release blog** - https://blog.projectdiscovery.io/introducing-alterx-simplifying-active-subdomain-enumeration-with-patterns/

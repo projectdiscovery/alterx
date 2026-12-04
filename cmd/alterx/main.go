@@ -7,6 +7,7 @@ import (
 	"github.com/projectdiscovery/alterx"
 	"github.com/projectdiscovery/alterx/internal/runner"
 	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/gologger/levels"
 	"github.com/projectdiscovery/utils/llm"
 )
 
@@ -27,6 +28,7 @@ func main() {
 	// Build alterx options with all modes supported
 	alterOpts := alterx.Options{
 		Domains:          cliOpts.Domains,
+		Exclude:          cliOpts.Exclude,
 		Patterns:         cliOpts.Patterns,
 		Payloads:         cliOpts.Payloads,
 		Limit:            cliOpts.Limit,
@@ -67,6 +69,12 @@ func main() {
 	}
 
 	if cliOpts.Estimate {
+		if !cliOpts.Silent && (m.Options.Mode == "both" || m.Options.Mode == "discover") {
+			if !cliOpts.Verbose {
+				gologger.DefaultLogger.SetMaxLevel(levels.LevelWarning)
+			}
+			gologger.Warning().Msg("mined names are not counted in the estimate. Use -m default to generate without mining.")
+		}
 		estimated := m.EstimateCount()
 		gologger.Info().Msgf("Estimated Payloads (including duplicates): %v", estimated)
 		return

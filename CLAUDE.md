@@ -52,6 +52,13 @@ go test -v -run TestInput
 go test -race -v ./...
 ```
 
+**Recall benchmark** (`recall_test.go`, CI job `Recall`): hides half of a fixed Chaos sample (`testdata/recall/chaos.txt.gz`) and fails if recall at 10K or 100K guesses per root drops below `testdata/recall/chaos.baseline.json`. After a change that raises recall, refresh the baseline in the same PR:
+```bash
+ALTERX_RECALL=1 go test -run '^TestRecall$' -v .
+ALTERX_RECALL=1 ALTERX_RECALL_UPDATE=1 go test -run '^TestRecall$' .
+```
+Tune against `chaos`, then confirm on the larger `holdout` set (`ALTERX_RECALL=holdout`, about 5 minutes, not in CI) so a gain is not just fitted to 20 roots. `ALTERX_RECALL_ROUNDS=1` reports recall over three `-exclude` feedback rounds. Leave the roots of both sets out when retraining the embedded word list or siblings table.
+
 ## Architecture
 
 ### Core Components
@@ -77,7 +84,7 @@ go test -race -v ./...
 - Uses `publicsuffix` library to extract eTLD and root domain correctly
 - Variable extraction: `{{sub}}`, `{{sub1}}`, `{{suffix}}`, `{{root}}`, `{{sld}}`, etc.
 - Multi-level subdomain support (e.g., `cloud.api.example.com` → `sub=cloud`, `sub1=api`)
-- `getNValidateRootDomain()`: Validates homogeneous domains for pattern mining
+- `groupByRootDomain()`: Groups inputs by root domain; each root is mined separately
 
 **4. Pattern Mining** (`internal/patternmining/`)
 - **Three-phase discovery algorithm:**
@@ -148,7 +155,7 @@ Generates all combinations of payloads across variables:
 
 ## Pattern Mining Modes
 
-**Default Mode** (`-m default` or omit):
+**Default Mode** (`-m default`; also the library default when `Options.Mode` is empty):
 - Original alterx behavior
 - Uses user-defined or default patterns from config
 
@@ -157,7 +164,7 @@ Generates all combinations of payloads across variables:
 - Discovers patterns from input domains
 - Generates subdomains based only on mined patterns
 
-**Both Mode** (`-m both`):
+**Both Mode** (`-m both`, the CLI default):
 - Combines user-defined and mined patterns
 - Deduplicates results across both sources
 - Best for maximum coverage
@@ -167,7 +174,7 @@ Generates all combinations of payloads across variables:
 - `-max-distance 10`: Maximum Levenshtein distance for clustering
 - `-pattern-threshold 500`: Minimum synthetic subdomains before ratio check
 - `-quality-ratio 25`: Max ratio of synthetic/observed subdomains
-- `-save-rules output.json`: Save discovered patterns and metadata to JSON file
+- `-save-rules output.json`: Save discovered patterns and metadata to JSON file (one `output.<root>.json` per root when the input has several)
 
 ## Execution Flow
 
@@ -184,8 +191,8 @@ The `Mutator.Execute()` method orchestrates parallel execution based on mode:
 4. Deduplicate results and write to output
 
 **Discover Mode:**
-1. Validate homogeneous domains (must share root)
-2. Initialize `Miner` with distance/quality parameters
+1. Group inputs by root domain
+2. Initialize one `Miner` per root with distance/quality parameters
 3. Run three-phase clustering algorithm
 4. Generate regex patterns from clusters
 5. Use DFA engine to produce subdomains
@@ -250,7 +257,7 @@ When adding features that interact with modes:
 - **DFA minimization:** Three-pass Brzozowski ensures minimal automaton
 - **No breaking changes:** All pattern mining is additive; default behavior unchanged
 - **SaveRules timing:** Must be called AFTER `Execute()` to ensure mining completes (line 68-72 in `cmd/alterx/main.go`)
-- **Homogeneous domains required:** Discover/both modes validate all domains share same root via `getNValidateRootDomain()`
+- **Per-root mining:** Discover/both modes mine each root domain of the input separately (`groupByRootDomain()`)
 - **Goroutine-safe:** Pattern mining and default mode run in separate goroutines with WaitGroup coordination
 
 ## Credits
@@ -273,7 +280,6 @@ When adding features that interact with modes:
 ## Common Gotchas & Troubleshooting
 
 ### Pattern Mining Issues
-- **"domains do not have the same root"**: All input domains must share a common root (e.g., all under `.example.com`). Use `getNValidateRootDomain()` to validate.
 - **Too many patterns generated**: Decrease `-max-distance` or increase `-pattern-threshold` and `-quality-ratio`
 - **No patterns discovered**: Increase `-max-distance` or decrease `-min-distance` to allow more clustering
 
@@ -284,7 +290,7 @@ When adding features that interact with modes:
 
 ### Mode Selection
 - **Default mode** works without any special validation (backwards compatible)
-- **Discover/Both modes** require homogeneous domains (same root)
+- **Discover/Both modes** mine each root domain separately
 - **SaveRules only works** with discover/both modes after execution completes
 
 ### Testing Tips

@@ -1,16 +1,34 @@
-name: 🔨 Build Test
+name: 🔨 Tests
 
 on:
-  workflow_dispatch:
   pull_request:
+    paths:
+      - '**.go'
+      - '**.mod'
+      - 'permutations.yaml'
+      - 'testdata/**'
+      - '.github/workflows/tests.yml'
+  push:
     branches:
       - main
     paths:
       - '**.go'
       - '**.mod'
+      - 'permutations.yaml'
+      - 'testdata/**'
+      - '.github/workflows/tests.yml'
+  workflow_dispatch:
 jobs:
+  lint:
+    name: Lint Test
+    uses: projectdiscovery/workflows/.github/workflows/golangci-lint.yaml@v1
+    permissions:
+      contents: read
+      pull-requests: read
+
   build:
     name: Test Builds
+    needs: [lint]
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -40,3 +58,17 @@ jobs:
       - name: Race Condition Tests
         run: echo "www.scanme.sh" | go run -race .
         working-directory: cmd/alterx/
+
+  recall:
+    name: Recall
+    needs: [lint]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.25.x
+      - uses: actions/checkout@v4
+      - name: Recall must not drop below testdata/recall/chaos.baseline.json
+        run: go test -run '^TestRecall$' -v .
+        env:
+          ALTERX_RECALL: 1
