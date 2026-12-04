@@ -9,6 +9,7 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -17,7 +18,7 @@ import (
 	"github.com/projectdiscovery/alterx/internal/patternmining"
 	"github.com/projectdiscovery/fasttemplate"
 	"github.com/projectdiscovery/gologger"
-	errorutil "github.com/projectdiscovery/utils/errors"
+	"github.com/projectdiscovery/utils/errkit"
 	sliceutil "github.com/projectdiscovery/utils/slice"
 )
 
@@ -64,6 +65,9 @@ type Options struct {
 	NgramsLimit int
 	// MaxLength is the maximum pattern length
 	MaxLength int
+	// AI adds LLM suggested words to the word payload. Nil disables it.
+	// Input subdomains are sent to the configured provider.
+	AI *AIOptions
 }
 
 func (v *Options) Validate() error {
@@ -73,6 +77,9 @@ func (v *Options) Validate() error {
 	}
 	if v.Mode != "default" && v.Mode != "discover" && v.Mode != "both" {
 		return fmt.Errorf("invalid mode: %s (must be 'default', 'discover', or 'both')", v.Mode)
+	}
+	if v.AI != nil && v.Mode == "discover" {
+		return fmt.Errorf("ai words need the word payload, use 'default' or 'both' mode")
 	}
 	// auto fill default values
 	if v.MinDistance == 0 {
@@ -207,6 +214,14 @@ func New(opts *Options) (*Mutator, error) {
 		if opts.Enrich {
 			m.enrichPayloads()
 		}
+		if opts.AI != nil {
+			words, err := m.aiWords(context.Background())
+			if err != nil {
+				return nil, fmt.Errorf("could not get ai words: %w", err)
+			}
+			gologger.Info().Msgf("Added %d ai words to the word payload", len(words))
+			opts.Payloads["word"] = sliceutil.Dedupe(append(slices.Clone(opts.Payloads["word"]), words...))
+		}
 		if err := m.validatePatternPlaceholders(); err != nil {
 			return nil, err
 		}
@@ -310,7 +325,7 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 // ExecuteWithWriter executes Mutator and writes results directly to type that implements io.Writer interface
 func (m *Mutator) ExecuteWithWriter(Writer io.Writer) error {
 	if Writer == nil {
-		return errorutil.NewWithTag("alterx", "writer destination cannot be nil")
+		return errkit.New("alterx: writer destination cannot be nil")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

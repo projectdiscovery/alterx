@@ -8,6 +8,7 @@ import (
 	"github.com/projectdiscovery/alterx/internal/runner"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/gologger/levels"
+	"github.com/projectdiscovery/utils/llm"
 )
 
 func main() {
@@ -40,6 +41,13 @@ func main() {
 		QualityRatio:     float64(cliOpts.QualityRatio),
 		NgramsLimit:      cliOpts.NgramsLimit,
 		MaxLength:        1000,
+	}
+	if cliOpts.AI {
+		// The api key is read from LLM_API_KEY, never a flag, so it stays out of shell history.
+		alterOpts.AI = &alterx.AIOptions{
+			Config: llm.Config{Provider: cliOpts.AIProvider, Model: cliOpts.AIModel, BaseURL: cliOpts.AIBaseURL},
+			Words:  cliOpts.AIWords,
+		}
 	}
 
 	if cliOpts.PermutationConfig != "" {

@@ -106,6 +106,13 @@ CONFIG:
    -ac string      alterx permutation config file (default '$HOME/.config/alterx/permutation_v0.0.1.yaml')
    -limit int      limit the number of results to return (default 0)
 
+AI:
+   -ai                        add llm suggested words to the word payload (sends input subdomains to the provider)
+   -aip, -ai-provider string  llm provider (openai, anthropic, ollama, openrouter, groq, together, ...)
+   -aim, -ai-model string     llm model name
+   -aiu, -ai-base-url string  custom endpoint url (openai-compatible unless -ai-provider is anthropic)
+   -aiw, -ai-words int        maximum number of llm suggested words (default 100)
+
 UPDATE:
    -up, -update                 update alterx to latest version
    -duc, -disable-update-check  disable automatic alterx update check
@@ -258,6 +265,18 @@ $ alterx -list tesla.txt -enrich -p '{{word}}-{{year}}.{{suffix}}' -pp word=keyw
       projectdiscovery.io
 
 [INF] Generated 21419 permutations in 1.1699s
+```
+
+### AI words
+
+`-ai` asks an LLM for extra `{{word}}` payloads inferred from the input, in `default` and `both` modes. The input subdomains are sent to the provider. Hosted providers read the key from `LLM_API_KEY` (`anthropic` also accepts `ANTHROPIC_API_KEY`); local ones such as `ollama` need none. Any OpenAI-compatible endpoint works with `-ai-base-url`.
+
+```console
+$ export LLM_API_KEY=...
+$ chaos -d tesla.com | alterx -ai -ai-provider anthropic -ai-model claude-haiku-5-5
+$ chaos -d tesla.com | alterx -ai -ai-provider openai -ai-model gpt-5-mini
+$ chaos -d tesla.com | alterx -ai -ai-provider ollama -ai-model qwen3
+$ chaos -d tesla.com | alterx -ai -ai-base-url https://generativelanguage.googleapis.com/v1beta/openai -ai-model gemini-2.5-flash
 ```
 
 ### Feedback rounds
