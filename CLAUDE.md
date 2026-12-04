@@ -72,7 +72,7 @@ Tune against `chaos`, then confirm on the larger `holdout` set (`ALTERX_RECALL=h
 
 **2. Mutator Engine** (`mutator.go`, `algo.go`)
 - `Mutator` struct: Core permutation generator with concurrent execution
-- `Execute()` method: Runs default and/or mining modes in parallel goroutines
+- `Execute()` method: Emits best first: mined names, then parent zones, sibling swaps and number steps (`siblings.go`, default patterns only), then default patterns
 - `ClusterBomb` algorithm: Recursive Nth-order payload combination (cartesian product)
 - `IndexMap`: Maintains deterministic ordering for payload iteration
 - Template replacement using `fasttemplate` library with `{{var}}` syntax
@@ -121,6 +121,7 @@ algo.go                     # ClusterBomb implementation and IndexMap
 inputs.go                   # Domain parsing and variable extraction
 replacer.go                 # Template variable replacement
 config.go                   # Default patterns and payloads
+siblings.go, siblings.txt   # Parent zones, learned token siblings (dev/prod, us/eu) and number steps
 util.go                     # Helper functions
 ```
 

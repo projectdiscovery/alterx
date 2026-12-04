@@ -35,6 +35,8 @@
 - **Automatic word enrichment**
 - Pre-defined variables
 - **Configurable Patterns**
+- **Learned token siblings** - swaps `dev`/`prod`, `us`/`eu` and steps numbers, using a table learned from public subdomain data
+- **Parent zones** - `a.b.example.com` also yields `b.example.com`
 - **Pattern Mining** - Automatically discover subdomain patterns (Go port of [Regulator](https://github.com/cramppet/regulator))
 - STDIN / List input
 - Multiple operation modes: `both` (default patterns plus patterns mined from the input, the default), `default`, `discover`
