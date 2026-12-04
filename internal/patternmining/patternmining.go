@@ -445,8 +445,7 @@ func validLabelLengths(host string) bool {
 // Helper functions
 
 func (m *Miner) isGoodRule(regex string, nkeys int) bool {
-	encoder := dank.NewDankEncoder(m.preparePattern(regex), 256)
-	nwords := encoder.NumWords(1, 256)
+	nwords := m.countWords(regex, nkeys)
 	if nwords < int64(m.opts.PatternThreshold) {
 		return true
 	}
@@ -454,6 +453,23 @@ func (m *Miner) isGoodRule(regex string, nkeys int) bool {
 		return false
 	}
 	return float64(nwords)/float64(nkeys) < m.opts.QualityRatio
+}
+
+// maxCountLimit bounds how many names countWords holds in memory; only an
+// unusually high threshold needs more, and then the DFA counts instead.
+const maxCountLimit = 1 << 20
+
+// countWords returns how many names regex generates, or any count past both
+// thresholds of isGoodRule, which then rejects the rule just the same. Rules
+// that generate billions of names are common, and building their DFA took
+// most of the mining time.
+func (m *Miner) countWords(regex string, nkeys int) int64 {
+	pattern := m.preparePattern(regex)
+	limit := math.Ceil(max(float64(m.opts.PatternThreshold), m.opts.QualityRatio*float64(nkeys))) + 1
+	if limit > maxCountLimit {
+		return dank.NewDankEncoder(pattern, 256).NumWords(1, 256)
+	}
+	return int64(dank.CountWords(pattern, int(limit)))
 }
 
 func (m *Miner) preparePattern(p string) string {
