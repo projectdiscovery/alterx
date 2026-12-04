@@ -1,9 +1,12 @@
 package alterx
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,6 +21,15 @@ var DefaultSiblings = parseSiblings(defaultSiblingsBin)
 // maxNumberStep bounds how far numbers already in a name are stepped.
 // Larger steps found no more names on the recall benchmark.
 const maxNumberStep = 3
+
+// maxOwnParts is how many of a root's most frequent parts are tried in each
+// part of its names. 100 found slightly more names at 100K guesses but fewer
+// at 10K on the recall benchmark.
+const maxOwnParts = 50
+
+// maxOtherRootPrefixes bounds the prefixes borrowed from other roots, which
+// are tried under every root, so the names grow with roots times this value.
+const maxOtherRootPrefixes = 500
 
 var (
 	labelSeparator = regexp.MustCompile(`[.-]`)
@@ -95,9 +107,11 @@ func stepNumber(part string, delta int) (string, bool) {
 	return part[:loc[0]] + digits + part[loc[1]:], true
 }
 
-// emitSiblings yields the parent zones of each input, then swaps one part of
-// each input for its siblings, the most common sibling first across all
-// inputs, then steps numbers by small offsets. It reports false when ctx ends.
+// emitSiblings yields the parent zones of each input, then the names of the
+// other input roots under each root, then swaps one part of each input for
+// its siblings, the most common sibling first across all inputs, then steps
+// numbers by small offsets, then swaps one part for the most frequent parts
+// of the same root. It reports false when ctx ends.
 func (m *Mutator) emitSiblings(ctx context.Context, results chan string) bool {
 	return m.walkSiblings(func(name string) bool {
 		select {
@@ -126,6 +140,9 @@ func (m *Mutator) walkSiblings(yield func(string) bool) bool {
 			}
 		}
 	}
+	if !m.walkOtherRoots(yield) {
+		return false
+	}
 	for rank, more := 0, true; more; rank++ {
 		more = false
 		for _, in := range inputs {
@@ -149,6 +166,83 @@ func (m *Mutator) walkSiblings(yield func(string) bool) bool {
 						return false
 					}
 				}
+			}
+		}
+	}
+	own := topPartsByRoot(inputs, maxOwnParts)
+	for rank := range maxOwnParts {
+		for _, in := range inputs {
+			parts := own[in.root]
+			if rank >= len(parts) {
+				continue
+			}
+			for i, part := range in.parts {
+				if part != parts[rank] && !yield(in.with(i, parts[rank])) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// topPartsByRoot returns, for each root, its n parts used by the most names.
+func topPartsByRoot(inputs []labelParts, n int) map[string][]string {
+	names := map[string]map[string]int{}
+	for _, in := range inputs {
+		if names[in.root] == nil {
+			names[in.root] = map[string]int{}
+		}
+		for _, part := range slices.Compact(slices.Sorted(slices.Values(in.parts))) {
+			names[in.root][part]++
+		}
+	}
+	top := make(map[string][]string, len(names))
+	for root, counts := range names {
+		parts := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
+			return cmp.Or(cmp.Compare(counts[b], counts[a]), cmp.Compare(a, b))
+		})
+		top[root] = parts[:min(n, len(parts))]
+	}
+	return top
+}
+
+// walkOtherRoots yields, under each root, the prefixes the other roots of the
+// input have and it lacks. Several roots in one input usually belong to one
+// organisation, which reuses names across its roots; on the recall benchmark
+// this also gained a little on roots of unrelated organisations.
+func (m *Mutator) walkOtherRoots(yield func(string) bool) bool {
+	byRoot := map[string]map[string]bool{}
+	rootsOf := map[string]int{}
+	var prefixes []string
+	for _, v := range m.Inputs {
+		prefix := strings.TrimSuffix(v.Sub+"."+v.Suffix, "."+v.Root)
+		if v.Sub == "" || prefix == "" {
+			continue
+		}
+		if byRoot[v.Root] == nil {
+			byRoot[v.Root] = map[string]bool{}
+		}
+		if byRoot[v.Root][prefix] {
+			continue
+		}
+		byRoot[v.Root][prefix] = true
+		if rootsOf[prefix] == 0 {
+			prefixes = append(prefixes, prefix)
+		}
+		rootsOf[prefix]++
+	}
+	if len(byRoot) < 2 {
+		return true
+	}
+	// Prefixes shared by more roots first; the cap keeps the names to roots
+	// times maxOtherRootPrefixes however many prefixes the input has.
+	slices.SortStableFunc(prefixes, func(a, b string) int { return cmp.Compare(rootsOf[b], rootsOf[a]) })
+	prefixes = prefixes[:min(maxOtherRootPrefixes, len(prefixes))]
+	for _, root := range slices.Sorted(maps.Keys(byRoot)) {
+		for _, prefix := range prefixes {
+			if !byRoot[root][prefix] && !yield(prefix+"."+root) {
+				return false
 			}
 		}
 	}
