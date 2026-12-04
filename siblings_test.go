@@ -44,7 +44,11 @@ func TestSiblingsBestFirstAcrossInputs(t *testing.T) {
 		"api-prod.example.com", "eu.web1.example.com",
 		"api-qa.example.com",
 		"us.web2.example.com", "us.web0.example.com", "us.web3.example.com", "us.web4.example.com",
-	}, got[:8])
+		"api-api.example.com", "api.web1.example.com", "us.api.example.com",
+		"dev-dev.example.com", "dev.web1.example.com", "us.dev.example.com",
+		"us-dev.example.com", "api-us.example.com", "us.us.example.com",
+		"web1-dev.example.com", "api-web1.example.com", "web1.web1.example.com",
+	}, got)
 	require.EqualValues(t, len(got), m.EstimateCount()-countPatternNames(t, m))
 }
 
