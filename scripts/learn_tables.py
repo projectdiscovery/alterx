@@ -25,6 +25,8 @@ MIN_ROOTS = 3
 # classes like environments or regions.
 MAX_SLOT = 30
 MAX_SIBLINGS = 20
+# wildcard fills many names in DNS tooling output but is never a host.
+NOT_HOSTS = {"wildcard"}
 
 
 def read_names(path):
@@ -109,14 +111,14 @@ def main():
         for token, n in ranked(word_roots):
             if n < MIN_ROOTS:
                 break
-            fh.write(f"{token}\t{n}\n")
+            if token not in NOT_HOSTS:
+                fh.write(f"{token}\t{n}\n")
 
     siblings = collections.defaultdict(list)
     for (a, b), n in ranked(pair_roots):
         if n < MIN_ROOTS:
             break
-        # wildcard fills many slots in DNS tooling output but is never a host.
-        if "wildcard" not in (a, b) and len(siblings[a]) < MAX_SIBLINGS:
+        if not NOT_HOSTS & {a, b} and len(siblings[a]) < MAX_SIBLINGS:
             siblings[a].append(b)
     with (out_dir / "siblings.txt").open("w") as fh:
         fh.write("# Label tokens and the tokens that fill the same slot in otherwise identical\n")

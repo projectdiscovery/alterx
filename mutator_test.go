@@ -126,10 +126,10 @@ func TestEnrichPayloadsMultiLevelInputs(t *testing.T) {
 func setDefaultConfig(t *testing.T, cfg Config) {
 	t.Helper()
 
-	saved, savedSiblings := DefaultConfig, DefaultSiblings
-	DefaultConfig, DefaultSiblings = cfg, nil
+	saved, savedSiblings, savedLabels := DefaultConfig, DefaultSiblings, DefaultLabels
+	DefaultConfig, DefaultSiblings, DefaultLabels = cfg, nil, nil
 
-	t.Cleanup(func() { DefaultConfig, DefaultSiblings = saved, savedSiblings })
+	t.Cleanup(func() { DefaultConfig, DefaultSiblings, DefaultLabels = saved, savedSiblings, savedLabels })
 }
 
 func TestEnrichDoesNotLeakAcrossNewCalls(t *testing.T) {
