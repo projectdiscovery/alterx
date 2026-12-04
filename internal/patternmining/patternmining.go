@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -88,14 +89,22 @@ type RulesOutput struct {
 // Miner performs pattern mining on subdomain data
 type Miner struct {
 	opts *Options
-	memo map[string]int // memoized levenshtein distances
+	// hosts, index and near keep, per known host, only the hosts closer than
+	// MaxDistance: farther pairs never join a closure, and keeping every pair
+	// grows quadratically (12.5M pairs for 5K hosts).
+	hosts []string
+	index map[string]int
+	near  [][]neighbor
+}
+
+type neighbor struct {
+	host, dist int32
 }
 
 // NewMiner creates a new pattern miner
 func NewMiner(opts *Options) *Miner {
 	return &Miner{
 		opts: opts,
-		memo: make(map[string]int),
 	}
 }
 
@@ -309,13 +318,23 @@ func (m *Miner) validateDomains() []string {
 	return m.removeDuplicatesAndSort(knownHosts)
 }
 
-// buildDistanceTable computes all pairwise levenshtein distances
+// buildDistanceTable records each pair of hosts closer than MaxDistance.
 func (m *Miner) buildDistanceTable(hosts []string) {
-	for i := 0; i < len(hosts); i++ {
-		for j := i; j < len(hosts); j++ {
-			d := levenshtein(hosts[i], hosts[j])
-			key := getKey(hosts[i], hosts[j])
-			m.memo[key] = d
+	m.hosts = hosts
+	m.index = make(map[string]int, len(hosts))
+	m.near = make([][]neighbor, len(hosts))
+	for i, h := range hosts {
+		m.index[h] = i
+	}
+	row, prev := []int{}, []int{}
+	for i := range hosts {
+		for j := i + 1; j < len(hosts); j++ {
+			var d int
+			d, row, prev = levenshteinBelow(hosts[i], hosts[j], m.opts.MaxDistance, row, prev)
+			if d < m.opts.MaxDistance {
+				m.near[i] = append(m.near[i], neighbor{int32(j), int32(d)})
+				m.near[j] = append(m.near[j], neighbor{int32(i), int32(d)})
+			}
 		}
 	}
 }
@@ -589,22 +608,6 @@ func (m *Miner) groupRulesByStep(rules map[string]map[string]interface{}) *Rules
 	}
 }
 
-// getDist retrieves memoized distance
-func (m *Miner) getDist(a, b string) int {
-	key := getKey(a, b)
-	if d, ok := m.memo[key]; ok {
-		return d
-	}
-	return 999999
-}
-
-func getKey(a, b string) string {
-	if strings.Compare(a, b) < 0 {
-		return a + "\x00" + b
-	}
-	return b + "\x00" + a
-}
-
 func min(a, b int) int {
 	if a < b {
 		return a
@@ -612,30 +615,43 @@ func min(a, b int) int {
 	return b
 }
 
-func levenshtein(s1, s2 string) int {
-	if len(s1) == 0 {
-		return len(s2)
+// levenshteinBelow returns the edit distance of s1 and s2, or limit once the
+// distance is known to reach it. row and prev are scratch buffers, returned
+// for reuse.
+func levenshteinBelow(s1, s2 string, limit int, row, prev []int) (int, []int, []int) {
+	if abs(len(s1)-len(s2)) >= limit {
+		return limit, row, prev
 	}
-	if len(s2) == 0 {
-		return len(s1)
-	}
-	m := make([]int, len(s2)+1)
-	for i := range m {
-		m[i] = i
+	prev = slices.Grow(prev[:0], len(s2)+1)[:len(s2)+1]
+	row = slices.Grow(row[:0], len(s2)+1)[:len(s2)+1]
+	for j := range prev {
+		prev[j] = j
 	}
 	for i := 1; i <= len(s1); i++ {
-		curr := make([]int, len(s2)+1)
-		curr[0] = i
+		row[0] = i
+		best := i
 		for j := 1; j <= len(s2); j++ {
 			cost := 0
 			if s1[i-1] != s2[j-1] {
 				cost = 1
 			}
-			curr[j] = min(curr[j-1]+1, min(m[j]+1, m[j-1]+cost))
+			row[j] = min(row[j-1]+1, min(prev[j]+1, prev[j-1]+cost))
+			best = min(best, row[j])
 		}
-		m = curr
+		// Row minima never decrease, so the final distance is at least best.
+		if best >= limit {
+			return limit, row, prev
+		}
+		row, prev = prev, row
 	}
-	return m[len(s2)]
+	return min(prev[len(s2)], limit), row, prev
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 func escapeForDankEncoder(pattern string) string {
