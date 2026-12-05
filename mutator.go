@@ -264,8 +264,8 @@ func (m *Mutator) SaveRules(filename string) error {
 
 // Execute calculates all permutations using input wordlist and patterns
 // and writes them to a string channel. Output is ordered best first, so a
-// -limit keeps the likeliest names: mined patterns by density, then the
-// configured patterns in order, each across all inputs.
+// -limit keeps the likeliest names: mined, sibling and learned label names
+// taken in turn, then the configured patterns in order, each across all inputs.
 func (m *Mutator) Execute(ctx context.Context) <-chan string {
 	results := make(chan string, 100)
 	now := time.Now()
@@ -275,7 +275,7 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 			close(results)
 			atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
 		}()
-		if m.emitMined(ctx, results) && m.emitSiblings(ctx, results) && m.emitLabels(ctx, results) {
+		if interleave(ctx, results, m.emitMined, m.emitSiblings, m.emitLabels) {
 			m.emitPatterns(ctx, results)
 		}
 	}()

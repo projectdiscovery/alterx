@@ -112,7 +112,7 @@ func stepNumber(part string, delta int) (string, bool) {
 // its siblings, the most common sibling first across all inputs, then steps
 // numbers by small offsets, then swaps one part for the most frequent parts
 // of the same root. It reports false when ctx ends.
-func (m *Mutator) emitSiblings(ctx context.Context, results chan string) bool {
+func (m *Mutator) emitSiblings(ctx context.Context, results chan<- string) bool {
 	return m.walkSiblings(func(name string) bool {
 		select {
 		case <-ctx.Done():
