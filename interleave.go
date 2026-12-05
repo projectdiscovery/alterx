@@ -26,7 +26,13 @@ func interleave(ctx context.Context, results chan<- string, phases ...phase) boo
 			if ch == nil {
 				continue
 			}
-			name, ok := <-ch
+			var name string
+			var ok bool
+			select {
+			case <-ctx.Done():
+				return false
+			case name, ok = <-ch:
+			}
 			if !ok {
 				chans[i] = nil
 				live--
