@@ -1,6 +1,7 @@
 package alterx
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -26,4 +27,18 @@ func TestDefaultLabels(t *testing.T) {
 	require.Len(t, DefaultLabels, 2000)
 	require.Equal(t, "www", DefaultLabels[0])
 	require.NotContains(t, DefaultLabels, "wildcard")
+}
+
+func TestWalkLabelsSkipsWhenDisabled(t *testing.T) {
+	var domains []string
+	for i := 0; i < 1000; i++ {
+		domains = append(domains, fmt.Sprintf("h%d.zone%d.example.com", i, i))
+	}
+	m, err := New(&Options{Domains: domains, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	m.labels = nil
+	allocs := testing.AllocsPerRun(5, func() {
+		m.walkLabels(func(string) bool { return true })
+	})
+	require.Zero(t, allocs)
 }

@@ -41,6 +41,9 @@ func (m *Mutator) emitLabels(ctx context.Context, results chan string) bool {
 // found more names at 10K guesses on the recall benchmark than trying each
 // label under every suffix, and as many at 100K.
 func (m *Mutator) walkLabels(yield func(string) bool) bool {
+	if len(m.labels) == 0 {
+		return true
+	}
 	seen := map[string]bool{}
 	for _, v := range m.Inputs {
 		if seen[v.Suffix] {
