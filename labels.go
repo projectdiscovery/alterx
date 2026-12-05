@@ -26,7 +26,7 @@ func parseLabels(data string) []string {
 
 // emitLabels yields each learned label under each distinct suffix of the
 // inputs. It reports false when ctx ends.
-func (m *Mutator) emitLabels(ctx context.Context, results chan string) bool {
+func (m *Mutator) emitLabels(ctx context.Context, results chan<- string) bool {
 	return m.walkLabels(func(name string) bool {
 		select {
 		case <-ctx.Done():
