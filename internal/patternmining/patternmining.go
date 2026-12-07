@@ -387,6 +387,7 @@ func (m *Miner) buildDistanceTable(hosts []string) {
 			m.near[i] = append(m.near[i], nb)
 			m.near[nb.host] = append(m.near[nb.host], neighbor{int32(i), nb.dist})
 		}
+		later[i] = nil
 	}
 }
 
