@@ -110,7 +110,7 @@ CONFIG:
    -limit int      limit the number of results to return (default 0)
 
 AI:
-   -ai                        add llm suggested words to the word payload (sends input subdomains to the provider)
+   -ai                        try llm suggested words as labels under each suffix (sends input subdomains to the provider)
    -aip, -ai-provider string  llm provider (openai, anthropic, ollama, openrouter, groq, together, ...)
    -aim, -ai-model string     llm model name
    -aiu, -ai-base-url string  custom endpoint url (openai-compatible unless -ai-provider is anthropic)
@@ -272,7 +272,7 @@ $ alterx -list tesla.txt -enrich -p '{{word}}-{{year}}.{{suffix}}' -pp word=keyw
 
 ### AI words
 
-`-ai` asks an LLM for extra `{{word}}` payloads inferred from the input, in `default` and `both` modes. The input subdomains are sent to the provider. Hosted providers read the key from `LLM_API_KEY` (`anthropic` also accepts `ANTHROPIC_API_KEY`); local ones such as `ollama` need none. Any OpenAI-compatible endpoint works with `-ai-base-url`.
+`-ai` asks an LLM for extra words inferred from the input and tries them as labels under every suffix of the input, in every mode. With custom `-p` patterns they fill `{{word}}` instead. The input subdomains are sent to the provider. Hosted providers read the key from `LLM_API_KEY` (`anthropic` also accepts `ANTHROPIC_API_KEY`); local ones such as `ollama` need none. Any OpenAI-compatible endpoint works with `-ai-base-url`.
 
 ```console
 $ export LLM_API_KEY=...

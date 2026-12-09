@@ -1,6 +1,7 @@
 package alterx
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -29,8 +30,9 @@ func TestParseAIWords(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestAIWordsAreAddedToWordPayload(t *testing.T) {
-	var prompt string
+// aiServer answers every completion with the words grafana and dev, and
+// records the last prompt.
+func aiServer(t *testing.T, prompt *string) *AIOptions {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.True(t, strings.HasSuffix(r.URL.Path, "/chat/completions"))
 		raw, _ := io.ReadAll(r.Body)
@@ -38,28 +40,42 @@ func TestAIWordsAreAddedToWordPayload(t *testing.T) {
 			Messages []struct{ Content string } `json:"messages"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &body))
-		prompt = body.Messages[len(body.Messages)-1].Content
+		*prompt = body.Messages[len(body.Messages)-1].Content
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"words\":[\"grafana\",\"dev\"]}"}}]}`))
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
+	return &AIOptions{Config: llm.Config{BaseURL: server.URL, Model: "test"}}
+}
 
+func TestAIWordsAreAddedToWordPayload(t *testing.T) {
+	var prompt string
 	m, err := New(&Options{
 		Domains:  []string{"api.scanme.sh", "dev.scanme.sh"},
 		Patterns: []string{"{{word}}.{{suffix}}"},
 		Payloads: map[string][]string{"word": {"dev"}},
-		AI:       &AIOptions{Config: llm.Config{BaseURL: server.URL, Model: "test"}},
+		AI:       aiServer(t, &prompt),
 	})
 	require.NoError(t, err)
 	require.Contains(t, prompt, "api.scanme.sh")
 	require.ElementsMatch(t, []string{"dev", "grafana"}, m.Options.Payloads["word"])
 }
 
-func TestAIRejectsDiscoverMode(t *testing.T) {
-	_, err := New(&Options{
-		Domains: []string{"api.scanme.sh"},
-		Mode:    "discover",
-		AI:      &AIOptions{Config: llm.Config{Provider: "ollama", Model: "test"}},
-	})
-	require.ErrorContains(t, err, "ai words need the word payload")
+func TestAIWordsAreTriedAsLabels(t *testing.T) {
+	var prompt string
+	m, err := New(&Options{Domains: []string{"api.scanme.sh"}, AI: aiServer(t, &prompt)})
+	require.NoError(t, err)
+	require.Equal(t, []string{"grafana", "dev"}, m.labels[:2])
+	require.NotContains(t, m.Options.Payloads["word"], "grafana")
+}
+
+func TestAIWordsInDiscoverMode(t *testing.T) {
+	var prompt string
+	m, err := New(&Options{Domains: []string{"api.scanme.sh", "web.scanme.sh"}, Mode: "discover", AI: aiServer(t, &prompt)})
+	require.NoError(t, err)
+	var got []string
+	for name := range m.Execute(context.Background()) {
+		got = append(got, name)
+	}
+	require.Contains(t, got, "grafana.scanme.sh")
 }

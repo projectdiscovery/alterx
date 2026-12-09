@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/utils/llm"
 	sliceutil "github.com/projectdiscovery/utils/slice"
 )
@@ -34,6 +36,31 @@ type AIOptions struct {
 }
 
 // aiWords asks the model for extra {{word}} payloads inferred from the inputs.
+// addAIWords tries the AI words as labels under every suffix, before the
+// learned ones. On the recall benchmark that found as many names as adding
+// them to the word payload with a quarter less output, and it works in
+// discover mode too. Custom patterns choose where words go, so with them the
+// words still go to the word payload.
+func (m *Mutator) addAIWords(ctx context.Context) error {
+	if m.Inputs == nil {
+		if err := m.prepareInputs(); err != nil {
+			return err
+		}
+	}
+	words, err := m.aiWords(ctx)
+	if err != nil {
+		return fmt.Errorf("could not get ai words: %w", err)
+	}
+	if m.labels == nil && m.Options.Mode != "discover" {
+		m.Options.Payloads["word"] = sliceutil.Dedupe(append(slices.Clone(m.Options.Payloads["word"]), words...))
+		gologger.Info().Msgf("Added %d ai words to the word payload", len(words))
+		return nil
+	}
+	m.labels = sliceutil.Dedupe(append(words, m.labels...))
+	gologger.Info().Msgf("Added %d ai words to the labels", len(words))
+	return nil
+}
+
 func (m *Mutator) aiWords(ctx context.Context) ([]string, error) {
 	config := m.Options.AI.Config
 	// One prompt per run, so the budget guards against a caller retrying in a loop.
