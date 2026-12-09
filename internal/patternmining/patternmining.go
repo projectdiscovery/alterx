@@ -103,6 +103,12 @@ type Miner struct {
 	// filled before mining and only read while closures are mined in
 	// parallel.
 	tokens map[string][][]string
+	// rules holds the rules Mine has found so far. The first rule found for a
+	// pattern wins, so a closure whose pattern is already here is not counted:
+	// on numbered names such as api1 to api1500, counting such closures again
+	// took most of the mining time. Mine adds rules only between parallelEach
+	// batches, so workers read it without a lock.
+	rules map[string]map[string]any
 }
 
 type neighbor struct {
@@ -137,6 +143,7 @@ func (m *Miner) Mine() (*Result, error) {
 	m.buildDistanceTable(knownHosts)
 
 	newRules := make(map[string]map[string]interface{})
+	m.rules = newRules
 	// The first rule found for a pattern wins, so rules are added in the
 	// order a sequential run finds them.
 	add := func(rules []rule) {
@@ -182,7 +189,8 @@ type rule struct {
 // parallelEach applies f to every item on all CPUs and passes the results to
 // use in item order. Each closure and n-gram is mined on its own, and together
 // they took most of the mining time for large inputs. Items go in batches so
-// only a batch of results is held at a time.
+// only a batch of results is held at a time. use runs between batches, never
+// while f runs, so f may read what use writes.
 func parallelEach[T, R any](items []T, f func(T) R, use func(R)) {
 	workers := runtime.GOMAXPROCS(0)
 	out := make([]R, min(len(items), 16*workers))
@@ -213,6 +221,10 @@ func (m *Miner) closureRule(closure []string, k int) []rule {
 	}
 	pattern, _ := m.closureToRegex(false, closure)
 	if len(pattern) > m.opts.MaxLength {
+		return nil
+	}
+
+	if _, found := m.rules[pattern]; found {
 		return nil
 	}
 	subdomainPattern := strings.TrimSuffix(pattern, "."+m.opts.Target)
@@ -285,6 +297,9 @@ func (m *Miner) ngramRules(knownHosts []string, ngram string) []rule {
 			for kk := m.opts.MinDistance; kk <= m.opts.MaxDistance; kk++ {
 				for _, closure := range m.editClosures(keys2, kk) {
 					rUn, _ := m.closureToRegex(false, closure)
+					if _, found := m.rules[rUn]; found {
+						continue
+					}
 					rEsc, _ := m.closureToRegex(true, closure)
 					if nwords, ok := m.isGoodRule(rEsc, len(closure)); ok {
 						rules = append(rules, rule{rUn, map[string]interface{}{
