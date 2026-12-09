@@ -1,24 +1,70 @@
 package alterx
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"strings"
+)
 
 // phase sends its names to results and reports false when ctx ends.
 type phase func(ctx context.Context, results chan<- string) bool
 
-// interleave takes one name from each phase in turn until all are done, so a
-// long phase cannot hold back the best names of the next. On the recall
-// benchmark this found as many names at 100K guesses as running the phases one
-// after another, and more at 10K. It reports false when ctx ends.
-func interleave(ctx context.Context, results chan<- string, phases ...phase) bool {
+// source is a named phase, so the output can be counted per source.
+type source struct {
+	name string
+	emit phase
+}
+
+// candidate is a generated name and the source that produced it.
+type candidate struct {
+	name, source string
+}
+
+// sourceCounts counts output names per source, in the order sources first
+// produced one.
+type sourceCounts []sourceCount
+
+type sourceCount struct {
+	source string
+	count  int
+}
+
+func (c *sourceCounts) add(source string) {
+	for i := range *c {
+		if (*c)[i].source == source {
+			(*c)[i].count++
+			return
+		}
+	}
+	*c = append(*c, sourceCount{source, 1})
+}
+
+// String formats the counts as a suffix for the summary log line.
+func (c sourceCounts) String() string {
+	if len(c) == 0 {
+		return ""
+	}
+	parts := make([]string, len(c))
+	for i, sc := range c {
+		parts[i] = fmt.Sprintf("%s %d", sc.source, sc.count)
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
+// interleave takes one name from each source in turn until all are done, so a
+// long source cannot hold back the best names of the next. On the recall
+// benchmark this found as many names at 100K guesses as running the sources
+// one after another, and more at 10K. It reports false when ctx ends.
+func interleave(ctx context.Context, results chan<- candidate, sources ...source) bool {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	chans := make([]chan string, len(phases))
-	for i, run := range phases {
+	chans := make([]chan string, len(sources))
+	for i, src := range sources {
 		ch := make(chan string)
 		chans[i] = ch
 		go func() {
 			defer close(ch)
-			run(ctx, ch)
+			src.emit(ctx, ch)
 		}()
 	}
 	for live := len(chans); live > 0; {
@@ -41,7 +87,7 @@ func interleave(ctx context.Context, results chan<- string, phases ...phase) boo
 			select {
 			case <-ctx.Done():
 				return false
-			case results <- name:
+			case results <- candidate{name, sources[i].name}:
 			}
 		}
 	}
