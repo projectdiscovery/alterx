@@ -109,6 +109,11 @@ type Miner struct {
 	// took most of the mining time. Mine adds rules only between parallelEach
 	// batches, so workers read it without a lock.
 	rules map[string]map[string]any
+	// prefixSlots holds as many slots as GOMAXPROCS had when NewMiner ran, one
+	// per prefix group closure that ngramRules is mining. With the n-gram
+	// workers, at most twice that many closures are then mined at once, which
+	// bounds the memory their regexes and word counts hold.
+	prefixSlots chan struct{}
 }
 
 type neighbor struct {
@@ -118,7 +123,8 @@ type neighbor struct {
 // NewMiner creates a new pattern miner
 func NewMiner(opts *Options) *Miner {
 	return &Miner{
-		opts: opts,
+		opts:        opts,
+		prefixSlots: make(chan struct{}, runtime.GOMAXPROCS(0)),
 	}
 }
 
@@ -295,14 +301,23 @@ func (m *Miner) ngramRules(knownHosts []string, ngram string) []rule {
 		// Apply edit distance clustering within prefix group
 		if len(prefix) > 1 {
 			for kk := m.opts.MinDistance; kk <= m.opts.MaxDistance; kk++ {
-				for _, closure := range m.editClosures(keys2, kk) {
+				// One prefix group can hold most of the names (api1 to
+				// api1500 all start with api), so its closures go to all
+				// CPUs, not only to the worker mining this n-gram. Other
+				// n-grams are mined meanwhile, so the use callback appends
+				// only to the rules of this call. A closure holding a slot
+				// never waits on anything else, so every slot is freed.
+				parallelEach(m.editClosures(keys2, kk), func(closure []string) []rule {
+					m.prefixSlots <- struct{}{}
+					defer func() { <-m.prefixSlots }()
+
 					rUn, _ := m.closureToRegex(false, closure)
 					if _, found := m.rules[rUn]; found {
-						continue
+						return nil
 					}
 					rEsc, _ := m.closureToRegex(true, closure)
 					if nwords, ok := m.isGoodRule(rEsc, len(closure)); ok {
-						rules = append(rules, rule{rUn, map[string]interface{}{
+						return []rule{{rUn, map[string]any{
 							"mode":         "ngram_prefix",
 							"ngram":        ngram,
 							"prefix":       prefix,
@@ -311,9 +326,11 @@ func (m *Miner) ngramRules(knownHosts []string, ngram string) []rule {
 							"nwords":       nwords,
 							"ratio":        float64(nwords) / float64(len(closure)),
 							"members":      closure,
-						}})
+						}}}
 					}
-				}
+
+					return nil
+				}, func(r []rule) { rules = append(rules, r...) })
 			}
 		}
 	}

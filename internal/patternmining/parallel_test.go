@@ -33,9 +33,11 @@ func TestParallelEachKeepsItemOrder(t *testing.T) {
 	}
 }
 
-// sequentialMine is Mine without parallelEach: the closures and n-grams are
-// mined one after another and the first rule found for a pattern wins. Unlike
-// Mine, it also counts the closures whose pattern already has a rule.
+// sequentialMine is Mine without its own parallelEach calls: the phase 1
+// closures and the n-grams are mined one after another, and the first rule
+// found for a pattern wins. At GOMAXPROCS 1 the parallelEach in ngramRules
+// has one worker, so nothing runs concurrently. Unlike Mine, it also counts
+// the closures whose pattern already has a rule.
 func sequentialMine(opts *Options) *Result {
 	m := NewMiner(opts)
 	hosts := m.validateDomains()
@@ -85,10 +87,11 @@ func TestMineMatchesSequentialOrder(t *testing.T) {
 		return &Options{Domains: domains, Target: "example.com", MinDistance: 2, MaxDistance: 6,
 			PatternThreshold: 500, QualityRatio: 25, MaxLength: 1000}
 	}
+
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	want := sequentialMine(opts())
 	require.Greater(t, len(want.Patterns), 16*8, "input should yield more rules than one batch")
 
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
 	for _, procs := range []int{1, 2, 8} {
 		runtime.GOMAXPROCS(procs)
 		got, err := NewMiner(opts()).Mine()
