@@ -267,7 +267,27 @@ func (m *Mutator) SaveRules(filename string) error {
 // -limit keeps the likeliest names: mined, sibling and learned label names
 // taken in turn, then the configured patterns in order, each across all inputs.
 func (m *Mutator) Execute(ctx context.Context) <-chan string {
-	results := make(chan string, 100)
+	candidates := m.generate(ctx)
+	names := make(chan string, 100)
+	go func() {
+		defer close(names)
+		for c := range candidates {
+			select {
+			case <-ctx.Done():
+				for range candidates {
+				}
+				return
+			case names <- c.name:
+			}
+		}
+	}()
+	return names
+}
+
+// generate is Execute with the source of each name, so ExecuteWithWriter can
+// report how many names each source added.
+func (m *Mutator) generate(ctx context.Context) <-chan candidate {
+	results := make(chan candidate, 100)
 	now := time.Now()
 
 	go func() {
@@ -275,8 +295,12 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 			close(results)
 			atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
 		}()
-		if interleave(ctx, results, m.emitMined, m.emitSiblings, m.emitLabels) {
-			m.emitPatterns(ctx, results)
+		if interleave(ctx, results,
+			source{"mined", m.emitMined},
+			source{"siblings", m.emitSiblings},
+			source{"labels", m.emitLabels},
+		) {
+			interleave(ctx, results, source{"patterns", m.emitPatterns})
 		}
 	}()
 
@@ -286,7 +310,7 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 
 	// Streaming dedupe so Execute returns before the full Cartesian product is materialized.
 	// Consumers can cancel ctx (e.g. when -limit or -max-size is satisfied) to stop generation early.
-	out := make(chan string, 100)
+	out := make(chan candidate, 100)
 	go func() {
 		defer close(out)
 		seen := make(map[string]struct{})
@@ -304,14 +328,14 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 				if !ok {
 					return
 				}
-				if _, dup := seen[val]; dup {
+				if _, dup := seen[val.name]; dup {
 					continue
 				}
-				if _, skip := excluded[strings.ToLower(val)]; skip {
+				if _, skip := excluded[strings.ToLower(val.name)]; skip {
 					continue
 				}
 				if DedupeResults {
-					seen[val] = struct{}{}
+					seen[val.name] = struct{}{}
 				}
 				select {
 				case <-ctx.Done():
@@ -334,18 +358,20 @@ func (m *Mutator) ExecuteWithWriter(Writer io.Writer) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	resChan := m.Execute(ctx)
+	resChan := m.generate(ctx)
 	m.payloadCount = 0
+	var perSource sourceCounts
 	maxFileSize := m.Options.MaxSize
 	hasLineLimit := m.Options.Limit > 0
 	hasByteBudget := m.Options.MaxSize < math.MaxInt
 
 	for {
-		value, ok := <-resChan
+		c, ok := <-resChan
 		if !ok {
-			gologger.Info().Msgf("Generated %v unique subdomains in %v", m.payloadCount, m.Time())
+			gologger.Info().Msgf("Generated %v unique subdomains in %v%v", m.payloadCount, m.Time(), perSource)
 			return nil
 		}
+		value := c.name
 		if hasLineLimit && m.payloadCount == m.Options.Limit {
 			cancel()
 			continue
@@ -376,6 +402,7 @@ func (m *Mutator) ExecuteWithWriter(Writer io.Writer) error {
 		}
 		maxFileSize -= n
 		m.payloadCount++
+		perSource.add(c.source)
 
 		if hasLineLimit && m.payloadCount == m.Options.Limit {
 			cancel()
@@ -441,7 +468,7 @@ func (m *Mutator) DryRun() int {
 }
 
 // clusterBomb calculates all payloads of clusterbomb attack and sends them to result channel
-func (m *Mutator) clusterBomb(ctx context.Context, template string, results chan string) {
+func (m *Mutator) clusterBomb(ctx context.Context, template string, results chan<- string) {
 	// Early Exit: this is what saves clusterBomb from stackoverflows and reduces
 	// n*len(n) iterations and n recursions
 	varsUsed := getAllVars(template)
@@ -647,11 +674,11 @@ func (m *Mutator) emitMined(ctx context.Context, results chan<- string) bool {
 
 // emitPatterns expands each configured pattern across all inputs before
 // moving to the next, so pattern order is output order.
-func (m *Mutator) emitPatterns(ctx context.Context, results chan string) {
+func (m *Mutator) emitPatterns(ctx context.Context, results chan<- string) bool {
 	for _, pattern := range m.Options.Patterns {
 		for _, v := range m.Inputs {
 			if ctx.Err() != nil {
-				return
+				return false
 			}
 			varMap := getSampleMap(v.GetMap(), m.Options.Payloads)
 			if err := checkMissing(pattern, varMap); err != nil {
@@ -661,6 +688,7 @@ func (m *Mutator) emitPatterns(ctx context.Context, results chan string) {
 			m.clusterBomb(ctx, Replace(pattern, v.GetMap()), results)
 		}
 	}
+	return ctx.Err() == nil
 }
 
 func patternDensity(meta map[string]interface{}) float64 {
