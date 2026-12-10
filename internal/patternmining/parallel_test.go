@@ -34,7 +34,8 @@ func TestParallelEachKeepsItemOrder(t *testing.T) {
 }
 
 // sequentialMine is Mine without parallelEach: the closures and n-grams are
-// mined one after another and the first rule found for a pattern wins.
+// mined one after another and the first rule found for a pattern wins. Unlike
+// Mine, it also counts the closures whose pattern already has a rule.
 func sequentialMine(opts *Options) *Result {
 	m := NewMiner(opts)
 	hosts := m.validateDomains()

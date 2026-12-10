@@ -2,6 +2,7 @@ package patternmining
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strings"
 	"sync/atomic"
@@ -162,4 +163,54 @@ func TestGenerateFromPatterns_ThresholdLimit(t *testing.T) {
 	results := miner.GenerateFromPatterns(patterns)
 	require.NotEmpty(t, results)
 	require.LessOrEqual(t, len(results), 3)
+}
+
+// numberedMiner returns a Miner over api1.example.com to api30.example.com,
+// ready to mine closures.
+func numberedMiner() (*Miner, []string) {
+	domains := make([]string, 0, 30)
+	for i := 1; i <= 30; i++ {
+		domains = append(domains, fmt.Sprintf("api%d.example.com", i))
+	}
+
+	miner := NewMiner(&Options{Domains: domains, Target: "example.com", MinDistance: 2, MaxDistance: 6,
+		PatternThreshold: 500, QualityRatio: 25, MaxLength: 1000, NgramsLimit: 0})
+	hosts := miner.validateDomains()
+	miner.buildDistanceTable(hosts)
+
+	return miner, hosts
+}
+
+// Mine keeps the first rule found for a pattern, so a closure whose pattern
+// already has a rule must not be counted again.
+func TestClosureRuleSkipsKnownPattern(t *testing.T) {
+	t.Parallel()
+
+	miner, hosts := numberedMiner()
+	rules := miner.closureRule(hosts, 2)
+	require.Len(t, rules, 1, "the closure of all hosts should make a good rule")
+
+	miner.rules = map[string]map[string]any{rules[0].pattern: rules[0].meta}
+	require.Empty(t, miner.closureRule(hosts, 2))
+}
+
+func TestNgramRulesSkipsKnownClosurePatterns(t *testing.T) {
+	t.Parallel()
+
+	miner, hosts := numberedMiner()
+	miner.rules = map[string]map[string]any{}
+
+	var prefixRules []rule
+
+	for _, found := range miner.ngramRules(hosts, "ap") {
+		if _, fromClosure := found.meta["k"]; fromClosure {
+			miner.rules[found.pattern] = found.meta
+		} else {
+			prefixRules = append(prefixRules, found)
+		}
+	}
+
+	require.NotEmpty(t, miner.rules, "the prefix group should have closures that make good rules")
+
+	require.Equal(t, prefixRules, miner.ngramRules(hosts, "ap"))
 }
