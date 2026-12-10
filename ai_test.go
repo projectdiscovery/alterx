@@ -71,11 +71,20 @@ func TestAIWordsAreTriedAsLabels(t *testing.T) {
 
 func TestAIWordsInDiscoverMode(t *testing.T) {
 	var prompt string
-	m, err := New(&Options{Domains: []string{"api.scanme.sh", "web.scanme.sh"}, Mode: "discover", AI: aiServer(t, &prompt)})
+	m, err := New(&Options{
+		Domains:  []string{"api.scanme.sh", "web.scanme.sh"},
+		Mode:     "discover",
+		Patterns: []string{"{{word}}-internal.{{suffix}}"},
+		Payloads: map[string][]string{"word": {"foo"}},
+		AI:       aiServer(t, &prompt),
+	})
 	require.NoError(t, err)
+	estimate := m.EstimateCount()
 	var got []string
 	for name := range m.Execute(context.Background()) {
 		got = append(got, name)
 	}
+	require.Equal(t, len(got), estimate)
 	require.Contains(t, got, "grafana.scanme.sh")
+	require.NotContains(t, got, "foo-internal.scanme.sh", "discover mode only mines, even with ai inputs prepared")
 }

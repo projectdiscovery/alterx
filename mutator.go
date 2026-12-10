@@ -408,7 +408,7 @@ func (m *Mutator) ExecuteWithWriter(Writer io.Writer) error {
 // without actually executing/creating permutations
 func (m *Mutator) EstimateCount() int {
 	counter := 0
-	for _, v := range m.Inputs {
+	for _, v := range m.patternInputs() {
 		varMap := getSampleMap(v.GetMap(), m.Options.Payloads)
 		for _, pattern := range m.Options.Patterns {
 			if err := checkMissing(pattern, varMap); err == nil {
@@ -666,11 +666,21 @@ func (m *Mutator) emitMined(ctx context.Context, results chan<- string) bool {
 	return ctx.Err() == nil
 }
 
+// patternInputs is the inputs the configured patterns apply to. Discover mode
+// only mines, but its inputs may still be prepared for ai labels, so it
+// returns none there.
+func (m *Mutator) patternInputs() []*Input {
+	if m.Options.Mode == "discover" {
+		return nil
+	}
+	return m.Inputs
+}
+
 // emitPatterns expands each configured pattern across all inputs before
 // moving to the next, so pattern order is output order.
 func (m *Mutator) emitPatterns(ctx context.Context, results chan<- string) bool {
 	for _, pattern := range m.Options.Patterns {
-		for _, v := range m.Inputs {
+		for _, v := range m.patternInputs() {
 			if ctx.Err() != nil {
 				return false
 			}
