@@ -10,4 +10,4 @@ for z in chaos/zip/*.zip; do unzip -qo "$z" -d "chaos/raw/$(basename "$z" .zip)"
 python3 -I scripts/learn_tables.py chaos/raw out testdata/recall/*.txt.gz
 ```
 
-Passing the recall sets skips every program that owns one of their roots, so the benchmark never scores names the tables were trained on. Copy the top 100 tokens of `out/words.tsv` into the `word` payload in order, the top 2,000 into `labels.txt` below its header, and `out/siblings.txt` over `siblings.txt`, then check the recall benchmark on both sets before committing.
+Passing the recall sets skips every program that owns one of their roots, so the benchmark never scores names the tables were trained on. Copy the top 100 tokens of `out/words.tsv` into the `word` payload in order, the top 3,000 into `labels.txt` below its header, and `out/siblings.txt` over `siblings.txt`, then check the recall benchmark on both sets before committing.
