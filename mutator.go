@@ -289,11 +289,13 @@ func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 			close(results)
 			atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
 		}()
+		// Discover mode only mines. Its inputs may still be prepared for ai
+		// labels, so skip configured patterns explicitly.
 		if interleave(ctx, results,
 			source{"mined", m.emitMined},
 			source{"siblings", m.emitSiblings},
 			source{"labels", m.emitLabels},
-		) {
+		) && m.Options.Mode != "discover" {
 			interleave(ctx, results, source{"patterns", m.emitPatterns})
 		}
 	}()
