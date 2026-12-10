@@ -24,7 +24,7 @@ func TestLabelsUnderEachSuffix(t *testing.T) {
 }
 
 func TestDefaultLabels(t *testing.T) {
-	require.Len(t, DefaultLabels, 3000)
+	require.Len(t, DefaultLabels, 3026)
 	require.Equal(t, "www", DefaultLabels[0])
 	require.NotContains(t, DefaultLabels, "wildcard")
 }
