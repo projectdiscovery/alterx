@@ -2,6 +2,8 @@
 # first. Learned by scripts/learn_tables.py from ~2,000 root domains; each label
 # counts once per root. Tried under every suffix of the inputs. 3,000 found the
 # most on the recall benchmark: 2,500 and 4,000 found fewer.
+# The single letters at the end are not learned, as the learner needs two
+# characters. Names like m. and s. are common enough to be worth 26 guesses.
 www
 api
 dev
@@ -3002,3 +3004,29 @@ ddd
 dealer
 dial
 diana
+a
+b
+c
+d
+e
+f
+g
+h
+i
+j
+k
+l
+m
+n
+o
+p
+q
+r
+s
+t
+u
+v
+w
+x
+y
+z
