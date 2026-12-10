@@ -26,6 +26,11 @@ func TestLabelsUnderEachSuffix(t *testing.T) {
 func TestDefaultLabels(t *testing.T) {
 	require.Len(t, DefaultLabels, 3026)
 	require.Equal(t, "www", DefaultLabels[0])
+	letters := make([]string, 26)
+	for i := range letters {
+		letters[i] = string(rune('a' + i))
+	}
+	require.Equal(t, letters, DefaultLabels[3000:], "the single letters follow the learned labels")
 	require.NotContains(t, DefaultLabels, "wildcard")
 }
 
