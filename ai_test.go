@@ -79,10 +79,12 @@ func TestAIWordsInDiscoverMode(t *testing.T) {
 		AI:       aiServer(t, &prompt),
 	})
 	require.NoError(t, err)
+	estimate := m.EstimateCount()
 	var got []string
 	for name := range m.Execute(context.Background()) {
 		got = append(got, name)
 	}
+	require.Equal(t, len(got), estimate)
 	require.Contains(t, got, "grafana.scanme.sh")
 	require.NotContains(t, got, "foo-internal.scanme.sh", "discover mode only mines, even with ai inputs prepared")
 }
