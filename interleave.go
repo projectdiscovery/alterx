@@ -9,10 +9,12 @@ import (
 // phase sends its names to results and reports false when ctx ends.
 type phase func(ctx context.Context, results chan<- string) bool
 
-// source is a named phase, so the output can be counted per source.
+// source is a named phase, so the output can be counted per source. turns is
+// how many names it gives each round of interleave; zero means one.
 type source struct {
-	name string
-	emit phase
+	name  string
+	emit  phase
+	turns int
 }
 
 // candidate is a generated name and the source that produced it.
@@ -51,8 +53,8 @@ func (c sourceCounts) String() string {
 	return " (" + strings.Join(parts, ", ") + ")"
 }
 
-// interleave takes one name from each source in turn until all are done, so a
-// long source cannot hold back the best names of the next. On the recall
+// interleave takes turns names from each source in turn until all are done,
+// so a long source cannot hold back the best names of the next. On the recall
 // benchmark this found as many names at 100K guesses as running the sources
 // one after another, and more at 10K. It reports false when ctx ends.
 func interleave(ctx context.Context, results chan<- candidate, sources ...source) bool {
@@ -69,25 +71,27 @@ func interleave(ctx context.Context, results chan<- candidate, sources ...source
 	}
 	for live := len(chans); live > 0; {
 		for i, ch := range chans {
-			if ch == nil {
-				continue
-			}
-			var name string
-			var ok bool
-			select {
-			case <-ctx.Done():
-				return false
-			case name, ok = <-ch:
-			}
-			if !ok {
-				chans[i] = nil
-				live--
-				continue
-			}
-			select {
-			case <-ctx.Done():
-				return false
-			case results <- candidate{name, sources[i].name}:
+			for range max(sources[i].turns, 1) {
+				if chans[i] == nil {
+					break
+				}
+				var name string
+				var ok bool
+				select {
+				case <-ctx.Done():
+					return false
+				case name, ok = <-ch:
+				}
+				if !ok {
+					chans[i] = nil
+					live--
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return false
+				case results <- candidate{name, sources[i].name}:
+				}
 			}
 		}
 	}

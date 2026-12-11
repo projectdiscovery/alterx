@@ -18,7 +18,7 @@ func sends(names ...string) source {
 			}
 		}
 		return true
-	}}
+	}, 1}
 }
 
 func TestInterleaveTakesPhasesInTurn(t *testing.T) {
@@ -30,6 +30,19 @@ func TestInterleaveTakesPhasesInTurn(t *testing.T) {
 		got = append(got, c.name)
 	}
 	require.Equal(t, []string{"a1", "b1", "a2", "a3"}, got)
+}
+
+func TestInterleaveGivesEachSourceItsTurns(t *testing.T) {
+	results := make(chan candidate, 10)
+	twice := sends("b1", "b2", "b3")
+	twice.turns = 2
+	require.True(t, interleave(context.Background(), results, sends("a1", "a2"), twice))
+	close(results)
+	var got []string
+	for c := range results {
+		got = append(got, c.name)
+	}
+	require.Equal(t, []string{"a1", "b1", "b2", "a2", "b3"}, got)
 }
 
 func TestInterleaveStopsWhenCancelled(t *testing.T) {
@@ -48,7 +61,7 @@ func TestInterleaveCancelDoesNotWaitForSlowPhase(t *testing.T) {
 	slow := source{"slow", func(ctx context.Context, results chan<- string) bool {
 		time.Sleep(2 * time.Second)
 		return false
-	}}
+	}, 1}
 	done := make(chan bool)
 	go func() { done <- interleave(ctx, results, sends("a1"), slow) }()
 	require.Equal(t, "a1", (<-results).name)

@@ -290,11 +290,13 @@ func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 			atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
 		}()
 		if interleave(ctx, results,
-			source{"mined", m.emitMined},
-			source{"siblings", m.emitSiblings},
-			source{"labels", m.emitLabels},
+			// Siblings get two turns: they found the most names per guess at
+			// 10K on the recall benchmark, and three or more found fewer.
+			source{"mined", m.emitMined, 1},
+			source{"siblings", m.emitSiblings, 2},
+			source{"labels", m.emitLabels, 1},
 		) {
-			interleave(ctx, results, source{"patterns", m.emitPatterns})
+			interleave(ctx, results, source{"patterns", m.emitPatterns, 1})
 		}
 	}()
 
