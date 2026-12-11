@@ -53,10 +53,10 @@ func (c sourceCounts) String() string {
 	return " (" + strings.Join(parts, ", ") + ")"
 }
 
-// interleave takes turns names from each source in turn until all are done,
-// so a long source cannot hold back the best names of the next. On the recall
-// benchmark this found as many names at 100K guesses as running the sources
-// one after another, and more at 10K. It reports false when ctx ends.
+// interleave takes source.turns names from each source in turn until all
+// are done, so a long source cannot hold back the best names of the next. On
+// the recall benchmark this found as many names at 100K guesses as running the
+// sources one after another, and more at 10K. It reports false when ctx ends.
 func interleave(ctx context.Context, results chan<- candidate, sources ...source) bool {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -71,10 +71,10 @@ func interleave(ctx context.Context, results chan<- candidate, sources ...source
 	}
 	for live := len(chans); live > 0; {
 		for i, ch := range chans {
+			if ch == nil {
+				continue
+			}
 			for range max(sources[i].turns, 1) {
-				if chans[i] == nil {
-					break
-				}
 				var name string
 				var ok bool
 				select {
