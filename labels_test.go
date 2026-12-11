@@ -23,6 +23,21 @@ func TestLabelsUnderEachSuffix(t *testing.T) {
 	require.Equal(t, []string{"www.example.com", "api.example.com", "www.eu.example.com", "api.eu.example.com"}, got)
 }
 
+func TestLabelsUnderBusiestSuffixFirst(t *testing.T) {
+	saved := DefaultLabels
+	DefaultLabels = []string{"www"}
+	t.Cleanup(func() { DefaultLabels = saved })
+
+	m, err := New(&Options{Domains: []string{"a.eu.example.com", "b.us.example.com", "c.us.example.com"}, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	var got []string
+	m.walkLabels(func(name string) bool {
+		got = append(got, name)
+		return true
+	})
+	require.Equal(t, []string{"www.us.example.com", "www.eu.example.com"}, got)
+}
+
 func TestDefaultLabels(t *testing.T) {
 	require.Len(t, DefaultLabels, 3026)
 	require.Equal(t, "www", DefaultLabels[0])
