@@ -9,10 +9,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/projectdiscovery/alterx/internal/dank"
 	"github.com/projectdiscovery/gologger"
@@ -22,6 +27,11 @@ var (
 	reNum       = regexp.MustCompile(`[0-9]+`)
 	reNumeric   = regexp.MustCompile(`^[0-9]+$`)
 	reDoubleDot = regexp.MustCompile(`\.{2,}`)
+)
+
+const (
+	maxDNSNameLength  = 253
+	maxDNSLabelLength = 63
 )
 
 // Options contains pattern mining configuration
@@ -82,14 +92,39 @@ type RulesOutput struct {
 // Miner performs pattern mining on subdomain data
 type Miner struct {
 	opts *Options
-	memo map[string]int // memoized levenshtein distances
+	// hosts, index and near keep, per known host, only the hosts closer than
+	// MaxDistance: farther pairs never join a closure, and keeping every pair
+	// grows quadratically (12.5M pairs for 5K hosts).
+	hosts []string
+	index map[string]int
+	near  [][]neighbor
+	// tokens holds the tokens of each known host: closures repeat the same
+	// hosts, and tokenizing them again took a fifth of mining time. It is
+	// filled before mining and only read while closures are mined in
+	// parallel.
+	tokens map[string][][]string
+	// rules holds the rules Mine has found so far. The first rule found for a
+	// pattern wins, so a closure whose pattern is already here is not counted:
+	// on numbered names such as api1 to api1500, counting such closures again
+	// took most of the mining time. Mine adds rules only between parallelEach
+	// batches, so workers read it without a lock.
+	rules map[string]map[string]any
+	// prefixSlots holds as many slots as GOMAXPROCS had when NewMiner ran, one
+	// per prefix group closure that ngramRules is mining. With the n-gram
+	// workers, at most twice that many closures are then mined at once, which
+	// bounds the memory their regexes and word counts hold.
+	prefixSlots chan struct{}
+}
+
+type neighbor struct {
+	host, dist int32
 }
 
 // NewMiner creates a new pattern miner
 func NewMiner(opts *Options) *Miner {
 	return &Miner{
-		opts: opts,
-		memo: make(map[string]int),
+		opts:        opts,
+		prefixSlots: make(chan struct{}, runtime.GOMAXPROCS(0)),
 	}
 }
 
@@ -114,137 +149,28 @@ func (m *Miner) Mine() (*Result, error) {
 	m.buildDistanceTable(knownHosts)
 
 	newRules := make(map[string]map[string]interface{})
+	m.rules = newRules
+	// The first rule found for a pattern wins, so rules are added in the
+	// order a sequential run finds them.
+	add := func(rules []rule) {
+		for _, r := range rules {
+			if _, exists := newRules[r.pattern]; !exists {
+				newRules[r.pattern] = r.meta
+			}
+		}
+	}
 
 	// Phase 1: No enforced prefix - edit distance clustering
 	gologger.Verbose().Msgf("Phase 1: Edit distance clustering...")
 	for k := m.opts.MinDistance; k <= m.opts.MaxDistance; k++ {
 		closures := m.editClosures(knownHosts, k)
-		for _, closure := range closures {
-			if len(closure) <= 1 {
-				continue
-			}
-			pattern, _ := m.closureToRegex(false, closure)
-			if len(pattern) > m.opts.MaxLength {
-				continue
-			}
-			subdomainPattern := strings.TrimSuffix(pattern, "."+m.opts.Target)
-			if m.isGoodRule(subdomainPattern, len(closure)) {
-				nwords := dank.NewDankEncoder(m.preparePattern(subdomainPattern), 256).NumWords(1, 256)
-				ratio := float64(0)
-				if len(closure) > 0 {
-					ratio = float64(nwords) / float64(len(closure))
-				}
-				if _, exists := newRules[pattern]; !exists {
-					newRules[pattern] = map[string]interface{}{
-						"mode":         "no_prefix",
-						"k":            k,
-						"cluster_size": len(closure),
-						"nwords":       nwords,
-						"ratio":        ratio,
-						"members":      closure,
-					}
-				}
-			}
-		}
+		parallelEach(closures, func(closure []string) []rule { return m.closureRule(closure, k) }, add)
 	}
 
 	// Phase 2: N-gram prefix clustering
 	gologger.Verbose().Msgf("Phase 2: N-gram prefix clustering...")
 	ngrams := m.generateNgrams(m.opts.NgramsLimit)
-
-	for _, ngram := range ngrams {
-		keys := m.prefixKeys(knownHosts, ngram)
-		if len(keys) == 0 {
-			continue
-		}
-
-		// Try ngram as simple prefix
-		rUn, _ := m.closureToRegex(false, keys)
-		rEsc, _ := m.closureToRegex(true, keys)
-		if m.isGoodRule(rEsc, len(keys)) {
-			nwords := dank.NewDankEncoder(m.preparePattern(rEsc), 256).NumWords(1, 256)
-			ratio := float64(0)
-			if len(keys) > 0 {
-				ratio = float64(nwords) / float64(len(keys))
-			}
-			if _, exists := newRules[rUn]; !exists {
-				newRules[rUn] = map[string]interface{}{
-					"mode":         "ngram",
-					"ngram":        ngram,
-					"cluster_size": len(keys),
-					"nwords":       nwords,
-					"ratio":        ratio,
-					"members":      keys,
-				}
-			}
-		}
-
-		// Try with first token as prefix
-		prefixes := m.extractFirstTokens(keys)
-		last := ""
-		for _, prefix := range prefixes {
-			keys2 := m.prefixKeys(knownHosts, prefix)
-			rUn, _ := m.closureToRegex(false, keys2)
-			rEsc, _ := m.closureToRegex(true, keys2)
-
-			if m.isGoodRule(rEsc, len(keys2)) {
-				// Avoid redundant prefixes
-				if last == "" || !strings.HasPrefix(prefix, last) {
-					last = prefix
-				} else {
-					continue
-				}
-
-				nwords := dank.NewDankEncoder(m.preparePattern(rEsc), 256).NumWords(1, 256)
-				ratio := float64(0)
-				if len(keys2) > 0 {
-					ratio = float64(nwords) / float64(len(keys2))
-				}
-				if _, exists := newRules[rUn]; !exists {
-					newRules[rUn] = map[string]interface{}{
-						"mode":         "ngram_prefix",
-						"ngram":        ngram,
-						"prefix":       prefix,
-						"cluster_size": len(keys2),
-						"nwords":       nwords,
-						"ratio":        ratio,
-						"members":      keys2,
-					}
-				}
-			}
-
-			// Apply edit distance clustering within prefix group
-			if len(prefix) > 1 {
-				for kk := m.opts.MinDistance; kk <= m.opts.MaxDistance; kk++ {
-					closures := m.editClosures(keys2, kk)
-					for _, closure := range closures {
-						rUn, _ := m.closureToRegex(false, closure)
-						rEsc, _ := m.closureToRegex(true, closure)
-
-						if m.isGoodRule(rEsc, len(closure)) {
-							nwords := dank.NewDankEncoder(m.preparePattern(rEsc), 256).NumWords(1, 256)
-							ratio := float64(0)
-							if len(closure) > 0 {
-								ratio = float64(nwords) / float64(len(closure))
-							}
-							if _, exists := newRules[rUn]; !exists {
-								newRules[rUn] = map[string]interface{}{
-									"mode":         "ngram_prefix",
-									"ngram":        ngram,
-									"prefix":       prefix,
-									"k":            kk,
-									"cluster_size": len(closure),
-									"nwords":       nwords,
-									"ratio":        ratio,
-									"members":      closure,
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-	}
+	parallelEach(ngrams, func(ngram string) []rule { return m.ngramRules(knownHosts, ngram) }, add)
 
 	patterns := make([]string, 0, len(newRules))
 	for pattern := range newRules {
@@ -260,9 +186,161 @@ func (m *Miner) Mine() (*Result, error) {
 	}, nil
 }
 
+// rule is a mined pattern and the metadata it was found with.
+type rule struct {
+	pattern string
+	meta    map[string]interface{}
+}
+
+// parallelEach applies f to every item on all CPUs and passes the results to
+// use in item order. Each closure and n-gram is mined on its own, and together
+// they took most of the mining time for large inputs. Items go in batches so
+// only a batch of results is held at a time. use runs between batches, never
+// while f runs, so f may read what use writes.
+func parallelEach[T, R any](items []T, f func(T) R, use func(R)) {
+	workers := runtime.GOMAXPROCS(0)
+	out := make([]R, min(len(items), 16*workers))
+	for start := 0; start < len(items); start += len(out) {
+		batch := items[start:min(start+len(out), len(items))]
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		for range min(workers, len(batch)) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := int(next.Add(1) - 1); i < len(batch); i = int(next.Add(1) - 1) {
+					out[i] = f(batch[i])
+				}
+			}()
+		}
+		wg.Wait()
+		for i := range batch {
+			use(out[i])
+		}
+	}
+}
+
+// closureRule returns the rule of an edit distance closure, if it is good.
+func (m *Miner) closureRule(closure []string, k int) []rule {
+	if len(closure) <= 1 {
+		return nil
+	}
+	pattern, _ := m.closureToRegex(false, closure)
+	if len(pattern) > m.opts.MaxLength {
+		return nil
+	}
+
+	if _, found := m.rules[pattern]; found {
+		return nil
+	}
+	subdomainPattern := strings.TrimSuffix(pattern, "."+m.opts.Target)
+	nwords, ok := m.isGoodRule(subdomainPattern, len(closure))
+	if !ok {
+		return nil
+	}
+	return []rule{{pattern, map[string]interface{}{
+		"mode":         "no_prefix",
+		"k":            k,
+		"cluster_size": len(closure),
+		"nwords":       nwords,
+		"ratio":        float64(nwords) / float64(len(closure)),
+		"members":      closure,
+	}}}
+}
+
+// ngramRules returns the good rules of the hosts starting with ngram, of the
+// hosts sharing each of their first tokens, and of the edit distance closures
+// within each first token group.
+func (m *Miner) ngramRules(knownHosts []string, ngram string) []rule {
+	keys := m.prefixKeys(knownHosts, ngram)
+	if len(keys) == 0 {
+		return nil
+	}
+	var rules []rule
+
+	// Try ngram as simple prefix
+	rUn, _ := m.closureToRegex(false, keys)
+	rEsc, _ := m.closureToRegex(true, keys)
+	if nwords, ok := m.isGoodRule(rEsc, len(keys)); ok {
+		rules = append(rules, rule{rUn, map[string]interface{}{
+			"mode":         "ngram",
+			"ngram":        ngram,
+			"cluster_size": len(keys),
+			"nwords":       nwords,
+			"ratio":        float64(nwords) / float64(len(keys)),
+			"members":      keys,
+		}})
+	}
+
+	// Try with first token as prefix
+	prefixes := m.extractFirstTokens(keys)
+	last := ""
+	for _, prefix := range prefixes {
+		keys2 := m.prefixKeys(knownHosts, prefix)
+		rUn, _ := m.closureToRegex(false, keys2)
+		rEsc, _ := m.closureToRegex(true, keys2)
+
+		if nwords, ok := m.isGoodRule(rEsc, len(keys2)); ok {
+			// Avoid redundant prefixes
+			if last == "" || !strings.HasPrefix(prefix, last) {
+				last = prefix
+			} else {
+				continue
+			}
+			rules = append(rules, rule{rUn, map[string]interface{}{
+				"mode":         "ngram_prefix",
+				"ngram":        ngram,
+				"prefix":       prefix,
+				"cluster_size": len(keys2),
+				"nwords":       nwords,
+				"ratio":        float64(nwords) / float64(len(keys2)),
+				"members":      keys2,
+			}})
+		}
+
+		// Apply edit distance clustering within prefix group
+		if len(prefix) > 1 {
+			for kk := m.opts.MinDistance; kk <= m.opts.MaxDistance; kk++ {
+				// One prefix group can hold most of the names (api1 to
+				// api1500 all start with api), so its closures go to all
+				// CPUs, not only to the worker mining this n-gram. Other
+				// n-grams are mined meanwhile, so the use callback appends
+				// only to the rules of this call. A closure holding a slot
+				// never waits on anything else, so every slot is freed.
+				parallelEach(m.editClosures(keys2, kk), func(closure []string) []rule {
+					m.prefixSlots <- struct{}{}
+					defer func() { <-m.prefixSlots }()
+
+					rUn, _ := m.closureToRegex(false, closure)
+					if _, found := m.rules[rUn]; found {
+						return nil
+					}
+					rEsc, _ := m.closureToRegex(true, closure)
+					if nwords, ok := m.isGoodRule(rEsc, len(closure)); ok {
+						return []rule{{rUn, map[string]any{
+							"mode":         "ngram_prefix",
+							"ngram":        ngram,
+							"prefix":       prefix,
+							"k":            kk,
+							"cluster_size": len(closure),
+							"nwords":       nwords,
+							"ratio":        float64(nwords) / float64(len(closure)),
+							"members":      closure,
+						}}}
+					}
+
+					return nil
+				}, func(r []rule) { rules = append(rules, r...) })
+			}
+		}
+	}
+	return rules
+}
+
 // validateDomains filters and validates input domains
 func (m *Miner) validateDomains() []string {
 	var knownHosts []string
+	m.tokens = make(map[string][][]string, len(m.opts.Domains))
 	for _, host := range m.opts.Domains {
 		host = strings.TrimSpace(host)
 		if host == "" || host == m.opts.Target {
@@ -298,19 +376,50 @@ func (m *Miner) validateDomains() []string {
 			gologger.Verbose().Msgf("Rejecting input: %s since it has more than 10 tokens (found %d)", host, tokenCount)
 			continue
 		}
+		m.tokens[host] = tokens[0]
 		knownHosts = append(knownHosts, host)
 	}
 	return m.removeDuplicatesAndSort(knownHosts)
 }
 
-// buildDistanceTable computes all pairwise levenshtein distances
+// buildDistanceTable records each pair of hosts closer than MaxDistance. The
+// pairs grow quadratically with the hosts, so the rows are spread over all
+// CPUs.
 func (m *Miner) buildDistanceTable(hosts []string) {
-	for i := 0; i < len(hosts); i++ {
-		for j := i; j < len(hosts); j++ {
-			d := levenshtein(hosts[i], hosts[j])
-			key := getKey(hosts[i], hosts[j])
-			m.memo[key] = d
+	m.hosts = hosts
+	m.index = make(map[string]int, len(hosts))
+	for i, h := range hosts {
+		m.index[h] = i
+	}
+	// later[i] holds the near hosts after i, so each row is written by one
+	// worker only.
+	later := make([][]neighbor, len(hosts))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			row, prev := []int{}, []int{}
+			for i := int(next.Add(1) - 1); i < len(hosts); i = int(next.Add(1) - 1) {
+				for j := i + 1; j < len(hosts); j++ {
+					var d int
+					d, row, prev = levenshteinBelow(hosts[i], hosts[j], m.opts.MaxDistance, row, prev)
+					if d < m.opts.MaxDistance {
+						later[i] = append(later[i], neighbor{int32(j), int32(d)})
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	m.near = make([][]neighbor, len(hosts))
+	for i, row := range later {
+		for _, nb := range row {
+			m.near[i] = append(m.near[i], nb)
+			m.near[nb.host] = append(m.near[nb.host], neighbor{int32(i), nb.dist})
 		}
+		later[i] = nil
 	}
 }
 
@@ -370,16 +479,16 @@ func (m *Miner) EstimateCount(patterns []string) int64 {
 			continue
 		}
 
-		// Calculate fixed length for generation
-		tempEncoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), 1)
-		fixedSlice := tempEncoder.NumStates() - 2
-		if fixedSlice < 0 {
-			fixedSlice = 0
+		// Count the same lengths and per-pattern cap that generation uses.
+		maxLen := maxDNSNameLength - len(m.opts.Target) - 1
+		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), maxLen)
+		count := encoder.NumWords(1, maxLen)
+		if threshold := int64(m.opts.PatternThreshold); threshold > 0 && count > threshold {
+			count = threshold
 		}
-
-		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), fixedSlice)
-		// Use NumWords to count strings at fixed length without generating them
-		count := encoder.NumWords(fixedSlice, fixedSlice)
+		if count > math.MaxInt64-totalEstimate {
+			return math.MaxInt64
+		}
 		totalEstimate += count
 	}
 
@@ -407,26 +516,16 @@ func (m *Miner) GenerateFromPatternsWithContext(ctx context.Context, patterns []
 			continue
 		}
 
-		// Calculate fixed length for generation
-		tempEncoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), 1)
-		fixedSlice := tempEncoder.NumStates() - 2
-		if fixedSlice < 0 {
-			fixedSlice = 0
-		}
-
-		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), fixedSlice)
-		var generated []string
-		if m.opts.PatternThreshold > 0 {
-			generated, _ = encoder.GenerateAtFixedLengthWithContextAndLimit(ctx, fixedSlice, m.opts.PatternThreshold)
-		} else {
-			generated, _ = encoder.GenerateAtFixedLengthWithContext(ctx, fixedSlice)
-		}
+		// Like regulator, emit every length the pattern accepts, bounded by the DNS name limit.
+		maxLen := maxDNSNameLength - len(m.opts.Target) - 1
+		encoder := dank.NewDankEncoder(m.preparePattern(subdomainPattern), maxLen)
+		generated, _ := encoder.GenerateUpToLengthWithContextAndLimit(ctx, maxLen, m.opts.PatternThreshold)
 
 		for _, item := range generated {
 			fullHost := item + "." + m.opts.Target
 			// Remove double dots
 			fullHost = reDoubleDot.ReplaceAllString(fullHost, ".")
-			if !seen[fullHost] && fullHost != "" {
+			if !seen[fullHost] && fullHost != "" && validLabelLengths(fullHost) {
 				seen[fullHost] = true
 				results = append(results, fullHost)
 			}
@@ -437,18 +536,46 @@ func (m *Miner) GenerateFromPatternsWithContext(ctx context.Context, patterns []
 	return results
 }
 
+func validLabelLengths(host string) bool {
+	for _, label := range strings.Split(host, ".") {
+		if len(label) > maxDNSLabelLength {
+			return false
+		}
+	}
+	return true
+}
+
 // Helper functions
 
-func (m *Miner) isGoodRule(regex string, nkeys int) bool {
-	encoder := dank.NewDankEncoder(m.preparePattern(regex), 256)
-	nwords := encoder.NumWords(1, 256)
+// isGoodRule reports whether a rule generating names from nkeys inputs is
+// specific enough to keep, and how many names it generates. The count is
+// exact whenever the rule is kept.
+func (m *Miner) isGoodRule(regex string, nkeys int) (int64, bool) {
+	nwords := m.countWords(regex, nkeys)
 	if nwords < int64(m.opts.PatternThreshold) {
-		return true
+		return nwords, true
 	}
 	if nkeys == 0 {
-		return false
+		return nwords, false
 	}
-	return float64(nwords)/float64(nkeys) < m.opts.QualityRatio
+	return nwords, float64(nwords)/float64(nkeys) < m.opts.QualityRatio
+}
+
+// maxCountLimit bounds how many names countWords holds in memory; only an
+// unusually high threshold needs more, and then the DFA counts instead.
+const maxCountLimit = 1 << 20
+
+// countWords returns how many names regex generates, or any count past both
+// thresholds of isGoodRule, which then rejects the rule just the same. Rules
+// that generate billions of names are common, and building their DFA took
+// most of the mining time.
+func (m *Miner) countWords(regex string, nkeys int) int64 {
+	pattern := m.preparePattern(regex)
+	limit := math.Ceil(max(float64(m.opts.PatternThreshold), m.opts.QualityRatio*float64(nkeys))) + 1
+	if limit > maxCountLimit {
+		return dank.NewDankEncoder(pattern, 256).NumWords(1, 256)
+	}
+	return int64(dank.CountWords(pattern, int(limit)))
 }
 
 func (m *Miner) preparePattern(p string) string {
@@ -568,22 +695,6 @@ func (m *Miner) groupRulesByStep(rules map[string]map[string]interface{}) *Rules
 	}
 }
 
-// getDist retrieves memoized distance
-func (m *Miner) getDist(a, b string) int {
-	key := getKey(a, b)
-	if d, ok := m.memo[key]; ok {
-		return d
-	}
-	return 999999
-}
-
-func getKey(a, b string) string {
-	if strings.Compare(a, b) < 0 {
-		return a + "\x00" + b
-	}
-	return b + "\x00" + a
-}
-
 func min(a, b int) int {
 	if a < b {
 		return a
@@ -591,30 +702,43 @@ func min(a, b int) int {
 	return b
 }
 
-func levenshtein(s1, s2 string) int {
-	if len(s1) == 0 {
-		return len(s2)
+// levenshteinBelow returns the edit distance of s1 and s2, or limit once the
+// distance is known to reach it. row and prev are scratch buffers, returned
+// for reuse.
+func levenshteinBelow(s1, s2 string, limit int, row, prev []int) (int, []int, []int) {
+	if abs(len(s1)-len(s2)) >= limit {
+		return limit, row, prev
 	}
-	if len(s2) == 0 {
-		return len(s1)
-	}
-	m := make([]int, len(s2)+1)
-	for i := range m {
-		m[i] = i
+	prev = slices.Grow(prev[:0], len(s2)+1)[:len(s2)+1]
+	row = slices.Grow(row[:0], len(s2)+1)[:len(s2)+1]
+	for j := range prev {
+		prev[j] = j
 	}
 	for i := 1; i <= len(s1); i++ {
-		curr := make([]int, len(s2)+1)
-		curr[0] = i
+		row[0] = i
+		best := i
 		for j := 1; j <= len(s2); j++ {
 			cost := 0
 			if s1[i-1] != s2[j-1] {
 				cost = 1
 			}
-			curr[j] = min(curr[j-1]+1, min(m[j]+1, m[j-1]+cost))
+			row[j] = min(row[j-1]+1, min(prev[j]+1, prev[j-1]+cost))
+			best = min(best, row[j])
 		}
-		m = curr
+		// Row minima never decrease, so the final distance is at least best.
+		if best >= limit {
+			return limit, row, prev
+		}
+		row, prev = prev, row
 	}
-	return m[len(s2)]
+	return min(prev[len(s2)], limit), row, prev
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 func escapeForDankEncoder(pattern string) string {

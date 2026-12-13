@@ -35,9 +35,16 @@
 - **Automatic word enrichment**
 - Pre-defined variables
 - **Configurable Patterns**
+- **Learned token siblings** - swaps `dev`/`prod`, `us`/`eu` and steps numbers, using a table learned from public subdomain data
+- **Parent zones** - `a.b.example.com` also yields `b.example.com`
+- **Own-part swaps** - swaps each part of a name for the most frequent parts of the same root
+- **Learned labels** - tries the 3,000 labels most root domains use, and every single letter, under every suffix of the input (with the built-in patterns)
+- **Cross-root names** - with several roots in the input, `api.example.com` also yields `api.example.net`
 - **Pattern Mining** - Automatically discover subdomain patterns (Go port of [Regulator](https://github.com/cramppet/regulator))
 - STDIN / List input
-- Multiple operation modes (default, discover, both)
+- Multiple operation modes: `both` (default patterns plus patterns mined from the input, the default), `default`, `discover`
+
+Pass `-m default` to skip mining for large input lists or to use only the patterns supplied with `-p`.
 
 ## Installation
 To install alterx, you need to have Golang 1.26.10 installed on your system. You can download Golang from [here](https://go.dev/doc/install). After installing Golang, you can use the following command to install alterx:
@@ -84,11 +91,12 @@ Usage:
 Flags:
 INPUT:
    -l, -list string[]     subdomains to use when creating permutations (stdin, comma-separated, file)
-   -p, -pattern string[]  custom permutation patterns input to generate (comma-seperated, file)
+   -p, -pattern string[]  custom permutation patterns input to generate (comma-separated, file)
    -pp, -payload value    custom payload pattern input to replace/use in key=value format (-pp 'word=words.txt')
+   -ex, -exclude string[] names to never output, e.g. already resolved or tried (comma-separated, file)
 
 OUTPUT:
-   -es, -estimate      estimate permutation count without generating payloads
+   -es, -estimate      estimate permutation count without generating payloads (excludes mined names)
    -o, -output string  output file to write altered subdomain list
    -ms, -max-size int  Max export data size (kb, mb, gb, tb) (default mb)
    -v, -verbose        display verbose output
@@ -100,6 +108,13 @@ CONFIG:
    -en, -enrich    enrich wordlist by extracting words from input
    -ac string      alterx permutation config file (default '$HOME/.config/alterx/permutation_v0.0.1.yaml')
    -limit int      limit the number of results to return (default 0)
+
+AI:
+   -ai                        try llm suggested words as labels under each suffix (sends input subdomains to the provider)
+   -aip, -ai-provider string  llm provider (openai, anthropic, ollama, openrouter, groq, together, ...)
+   -aim, -ai-model string     llm model name
+   -aiu, -ai-base-url string  custom endpoint url (openai-compatible unless -ai-provider is anthropic)
+   -aiw, -ai-words int        maximum number of llm suggested words (default 100)
 
 UPDATE:
    -up, -update                 update alterx to latest version
@@ -253,6 +268,31 @@ $ alterx -list tesla.txt -enrich -p '{{word}}-{{year}}.{{suffix}}' -pp word=keyw
       projectdiscovery.io
 
 [INF] Generated 21419 permutations in 1.1699s
+```
+
+### AI words
+
+`-ai` asks an LLM for extra words inferred from the input and tries them as labels under every suffix of the input, in every mode. With custom `-p` patterns they fill `{{word}}` instead. The input subdomains are sent to the provider. Hosted providers read the key from `LLM_API_KEY` (`anthropic` also accepts `ANTHROPIC_API_KEY`); local ones such as `ollama` need none. Any OpenAI-compatible endpoint works with `-ai-base-url`.
+
+```console
+$ export LLM_API_KEY=...
+$ chaos -d tesla.com | alterx -ai -ai-provider anthropic -ai-model claude-haiku-5-5
+$ chaos -d tesla.com | alterx -ai -ai-provider openai -ai-model gpt-5-mini
+$ chaos -d tesla.com | alterx -ai -ai-provider ollama -ai-model qwen3
+$ chaos -d tesla.com | alterx -ai -ai-base-url https://generativelanguage.googleapis.com/v1beta/openai -ai-model gemini-2.5-flash
+```
+
+### Feedback rounds
+
+Names that resolve are better input than the names they came from. Feed them back and use `-exclude` so each round outputs only names not tried yet; `-limit` counts only those.
+
+```console
+$ subfinder -d example.com -silent > known.txt
+$ cp known.txt tried.txt
+$ alterx -l known.txt -exclude tried.txt -limit 100000 -silent > round.txt
+$ dnsx -l round.txt -silent >> known.txt
+$ cat round.txt >> tried.txt
+# repeat the last three commands
 ```
 
 **For more information, please checkout the release blog** - https://blog.projectdiscovery.io/introducing-alterx-simplifying-active-subdomain-enumeration-with-patterns/

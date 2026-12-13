@@ -1,52 +1,44 @@
 package patternmining
 
-import "sort"
+import (
+	"slices"
+	"strconv"
+	"strings"
+)
 
-// editClosures computes edit-distance closures for clustering
+// editClosures returns, for each item in order, the items closer than delta to
+// it, skipping closures already returned.
 func (m *Miner) editClosures(items []string, delta int) [][]string {
+	in := make(map[int32]bool, len(items))
+	for _, item := range items {
+		in[int32(m.index[item])] = true
+	}
 	var ret [][]string
+	seen := map[string]bool{}
+	var key strings.Builder
 	for _, a := range items {
-		rSet := make(map[string]bool)
-		rSet[a] = true
-		for _, b := range items {
-			d := m.getDist(a, b)
-			if d < delta {
-				rSet[b] = true
+		ia := int32(m.index[a])
+		members := []int32{ia}
+		for _, nb := range m.near[ia] {
+			if int(nb.dist) < delta && in[nb.host] {
+				members = append(members, nb.host)
 			}
 		}
-		r := []string{}
-		for k := range rSet {
-			r = append(r, k)
+		slices.Sort(members)
+		key.Reset()
+		for _, i := range members {
+			key.WriteString(strconv.Itoa(int(i)))
+			key.WriteByte(',')
 		}
-		found := false
-		for _, s := range ret {
-			if sameSlices(r, s) {
-				found = true
-				break
-			}
+		if seen[key.String()] {
+			continue
 		}
-		if !found {
-			ret = append(ret, r)
+		seen[key.String()] = true
+		closure := make([]string, len(members))
+		for i, idx := range members {
+			closure[i] = m.hosts[idx]
 		}
+		ret = append(ret, closure)
 	}
 	return ret
 }
-
-func sameSlices(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	sa := make([]string, len(a))
-	copy(sa, a)
-	sb := make([]string, len(b))
-	copy(sb, b)
-	sort.Strings(sa)
-	sort.Strings(sb)
-	for i := range sa {
-		if sa[i] != sb[i] {
-			return false
-		}
-	}
-	return true
-}
-

@@ -9,39 +9,47 @@ import (
 
 // tokenize breaks down hostnames into structured tokens
 func (m *Miner) tokenize(items []string) [][][]string {
-	var ret [][][]string
+	ret := make([][][]string, 0, len(items))
 	for _, item := range items {
-		subdomain := strings.TrimSuffix(item, "."+m.opts.Target)
-		labelsStr := strings.Split(subdomain, ".")
-		var n [][]string
-		for _, labelStr := range labelsStr {
-			var t []string
-			parts := strings.Split(labelStr, "-")
-			var tokens []string
-			for i, p := range parts {
-				if i == 0 {
-					tokens = append(tokens, p)
-				} else {
-					tokens = append(tokens, "-"+p)
-				}
-			}
-			for _, token := range tokens {
-				subt := splitNum(token)
-				var tt []string
-				for ii := 0; ii < len(subt); ii++ {
-					if subt[ii] == "-" && ii+1 < len(subt) {
-						subt[ii+1] = "-" + subt[ii+1]
-					} else {
-						tt = append(tt, subt[ii])
-					}
-				}
-				t = append(t, tt...)
-			}
-			n = append(n, t)
+		n, ok := m.tokens[item]
+		if !ok {
+			n = m.tokenizeHost(item)
 		}
 		ret = append(ret, n)
 	}
 	return ret
+}
+
+func (m *Miner) tokenizeHost(item string) [][]string {
+	subdomain := strings.TrimSuffix(item, "."+m.opts.Target)
+	labelsStr := strings.Split(subdomain, ".")
+	var n [][]string
+	for _, labelStr := range labelsStr {
+		var t []string
+		parts := strings.Split(labelStr, "-")
+		var tokens []string
+		for i, p := range parts {
+			if i == 0 {
+				tokens = append(tokens, p)
+			} else {
+				tokens = append(tokens, "-"+p)
+			}
+		}
+		for _, token := range tokens {
+			subt := splitNum(token)
+			var tt []string
+			for ii := 0; ii < len(subt); ii++ {
+				if subt[ii] == "-" && ii+1 < len(subt) {
+					subt[ii+1] = "-" + subt[ii+1]
+				} else {
+					tt = append(tt, subt[ii])
+				}
+			}
+			t = append(t, tt...)
+		}
+		n = append(n, t)
+	}
+	return n
 }
 
 // splitNum splits strings by numeric sequences
@@ -352,4 +360,3 @@ func reverseString(s string) string {
 	}
 	return string(runes)
 }
-

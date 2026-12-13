@@ -2,6 +2,9 @@ package patternmining
 
 import (
 	"context"
+	"fmt"
+	"math"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,6 +50,47 @@ func TestGenerateFromPatterns(t *testing.T) {
 	require.NotEmpty(t, results)
 }
 
+func TestGenerateFromPatterns_MixedLengths(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+
+	results := miner.GenerateFromPatterns([]string{"(api|mail|translate)(-lb)?.example.com"})
+	require.ElementsMatch(t, []string{
+		"api.example.com", "api-lb.example.com",
+		"mail.example.com", "mail-lb.example.com",
+		"translate.example.com", "translate-lb.example.com",
+	}, results)
+}
+
+func TestEstimateCount_MatchesMixedLengthGeneration(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+	pattern := "(api|mail|translate)(-lb)?.example.com"
+
+	require.EqualValues(t, len(miner.GenerateFromPatterns([]string{pattern})), miner.EstimateCount([]string{pattern}))
+}
+
+func TestEstimateCount_CappedByPatternThreshold(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com", PatternThreshold: 4})
+
+	require.EqualValues(t, 4, miner.EstimateCount([]string{"(api|mail|translate)(-lb)?.example.com"}))
+}
+
+func TestEstimateCount_SaturatesSum(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+	huge := strings.Repeat("(a|b)", 35) + "." + strings.Repeat("(a|b)", 35) + ".example.com"
+
+	require.EqualValues(t, math.MaxInt64, miner.EstimateCount([]string{huge, huge}))
+}
+
+func TestGenerateFromPatterns_SkipsOverlongLabels(t *testing.T) {
+	miner := NewMiner(&Options{Target: "example.com"})
+	long := strings.Repeat("a", 40)
+
+	results := miner.GenerateFromPatterns([]string{"(" + long + "|b)(-" + long + ")?.example.com"})
+	require.ElementsMatch(t, []string{
+		long + ".example.com", "b.example.com", "b-" + long + ".example.com",
+	}, results)
+}
+
 func TestGenerateFromPatternsWithContext_Cancelled(t *testing.T) {
 	miner := NewMiner(&Options{
 		Target:           "example.com",
@@ -72,7 +116,7 @@ func TestGenerateFromPatternsWithContext_Timeout(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
 	defer cancel()
-	time.Sleep(1 * time.Millisecond)
+	<-ctx.Done()
 
 	patterns := []string{
 		"(api|dev).example.com",
@@ -119,4 +163,54 @@ func TestGenerateFromPatterns_ThresholdLimit(t *testing.T) {
 	results := miner.GenerateFromPatterns(patterns)
 	require.NotEmpty(t, results)
 	require.LessOrEqual(t, len(results), 3)
+}
+
+// numberedMiner returns a Miner over api1.example.com to api30.example.com,
+// ready to mine closures.
+func numberedMiner() (*Miner, []string) {
+	domains := make([]string, 0, 30)
+	for i := 1; i <= 30; i++ {
+		domains = append(domains, fmt.Sprintf("api%d.example.com", i))
+	}
+
+	miner := NewMiner(&Options{Domains: domains, Target: "example.com", MinDistance: 2, MaxDistance: 6,
+		PatternThreshold: 500, QualityRatio: 25, MaxLength: 1000, NgramsLimit: 0})
+	hosts := miner.validateDomains()
+	miner.buildDistanceTable(hosts)
+
+	return miner, hosts
+}
+
+// Mine keeps the first rule found for a pattern, so a closure whose pattern
+// already has a rule must not be counted again.
+func TestClosureRuleSkipsKnownPattern(t *testing.T) {
+	t.Parallel()
+
+	miner, hosts := numberedMiner()
+	rules := miner.closureRule(hosts, 2)
+	require.Len(t, rules, 1, "the closure of all hosts should make a good rule")
+
+	miner.rules = map[string]map[string]any{rules[0].pattern: rules[0].meta}
+	require.Empty(t, miner.closureRule(hosts, 2))
+}
+
+func TestNgramRulesSkipsKnownClosurePatterns(t *testing.T) {
+	t.Parallel()
+
+	miner, hosts := numberedMiner()
+	miner.rules = map[string]map[string]any{}
+
+	var prefixRules []rule
+
+	for _, found := range miner.ngramRules(hosts, "ap") {
+		if _, fromClosure := found.meta["k"]; fromClosure {
+			miner.rules[found.pattern] = found.meta
+		} else {
+			prefixRules = append(prefixRules, found)
+		}
+	}
+
+	require.NotEmpty(t, miner.rules, "the prefix group should have closures that make good rules")
+
+	require.Equal(t, prefixRules, miner.ngramRules(hosts, "ap"))
 }

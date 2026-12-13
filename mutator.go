@@ -7,16 +7,17 @@ import (
 	"io"
 	"maps"
 	"math"
+	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/projectdiscovery/alterx/internal/patternmining"
 	"github.com/projectdiscovery/fasttemplate"
 	"github.com/projectdiscovery/gologger"
-	errorutil "github.com/projectdiscovery/utils/errors"
+	"github.com/projectdiscovery/utils/errkit"
 	sliceutil "github.com/projectdiscovery/utils/slice"
 )
 
@@ -35,11 +36,14 @@ type Options struct {
 	// if empty DefaultConfig.Payloads is used. New works on its own copy,
 	// so the map passed in and DefaultConfig.Payloads stay unchanged.
 	Payloads map[string][]string
-	// list of pattersn to use while creating permutations
+	// list of patterns to use while creating permutations
 	// if empty DefaultPatterns are used
 	Patterns []string
 	// Limits output results (0 = no limit)
 	Limit int
+	// Exclude lists names never emitted, such as names already resolved or
+	// tried in an earlier round. They do not count toward Limit.
+	Exclude []string
 	// Enrich when true alterx extra possible words from input
 	// and adds them to default payloads word,number
 	Enrich bool
@@ -60,6 +64,10 @@ type Options struct {
 	NgramsLimit int
 	// MaxLength is the maximum pattern length
 	MaxLength int
+	// AI adds LLM suggested words to the labels, or to the word payload with
+	// custom patterns. Nil disables it.
+	// Input subdomains are sent to the configured provider.
+	AI *AIOptions
 }
 
 func (v *Options) Validate() error {
@@ -100,9 +108,21 @@ type Mutator struct {
 	timeTaken    int64    // atomic access only (stores nanoseconds as int64)
 	// internal or unexported variables
 	maxkeyLenInBytes int
-	rootDomain       string
-	miner            *patternmining.Miner
-	miningResult     *patternmining.Result
+	miners           []*rootMiner
+	// siblings drives sibling swaps and number steps. It is set only with the
+	// default patterns, so custom -p patterns emit nothing else.
+	siblings map[string][]string
+	// labels are tried under every suffix of the inputs. Like siblings, they
+	// are set only with the default patterns.
+	labels []string
+}
+
+// rootMiner mines the inputs of one root domain. Patterns are anchored to a
+// single target, so mixed input is mined per root.
+type rootMiner struct {
+	root   string
+	miner  *patternmining.Miner
+	result *patternmining.Result
 }
 
 // New creates and returns new mutator instance from options.
@@ -117,6 +137,14 @@ func New(opts *Options) (*Mutator, error) {
 	owned := *opts
 	opts = &owned
 
+	// strip the trailing dot of absolute names so every mode sees the same
+	// host names. Use a new slice so the caller's Domains stay unchanged.
+	domains := make([]string, len(opts.Domains))
+	for i, domain := range opts.Domains {
+		domains[i] = strings.TrimSuffix(domain, ".")
+	}
+	opts.Domains = domains
+
 	if err := opts.Validate(); err != nil {
 		return nil, err
 	}
@@ -126,26 +154,25 @@ func New(opts *Options) (*Mutator, error) {
 	}
 
 	if opts.Mode == "discover" || opts.Mode == "both" {
-
-		// run validation and save root domain in case of discover mode
-		rootDomain, err := getNValidateRootDomain(m.Options.Domains)
-		if err != nil {
-			return nil, err
+		roots, groups, skipped := groupByRootDomain(m.Options.Domains)
+		if len(skipped) > 0 {
+			gologger.Warning().Msgf("skipping pattern mining for %d domains without a registrable root: %v", len(skipped), skipped)
 		}
-		m.rootDomain = rootDomain
-
-		miner := patternmining.NewMiner(&patternmining.Options{
-			Domains:          opts.Domains,
-			Target:           m.rootDomain,
-			MinDistance:      m.Options.MinDistance,
-			MaxDistance:      m.Options.MaxDistance,
-			PatternThreshold: m.Options.PatternThreshold,
-			QualityRatio:     m.Options.QualityRatio,
-			MaxLength:        m.Options.MaxLength,
-			NgramsLimit:      m.Options.NgramsLimit,
-		})
-		m.miner = miner
-
+		if len(roots) == 0 && opts.Mode == "discover" {
+			return nil, fmt.Errorf("no domains with a registrable root found for pattern mining")
+		}
+		for _, root := range roots {
+			m.miners = append(m.miners, &rootMiner{root: root, miner: patternmining.NewMiner(&patternmining.Options{
+				Domains:          groups[root],
+				Target:           root,
+				MinDistance:      m.Options.MinDistance,
+				MaxDistance:      m.Options.MaxDistance,
+				PatternThreshold: m.Options.PatternThreshold,
+				QualityRatio:     m.Options.QualityRatio,
+				MaxLength:        m.Options.MaxLength,
+				NgramsLimit:      m.Options.NgramsLimit,
+			})})
+		}
 	}
 
 	if opts.Mode == "default" || opts.Mode == "both" {
@@ -167,6 +194,8 @@ func New(opts *Options) (*Mutator, error) {
 				return nil, fmt.Errorf("something went wrong,`DefaultPatters` and input patterns are empty")
 			}
 			opts.Patterns = DefaultConfig.Patterns
+			m.siblings = DefaultSiblings
+			m.labels = DefaultLabels
 		}
 		// purge duplicates if any
 		for k, v := range opts.Payloads {
@@ -186,107 +215,105 @@ func New(opts *Options) (*Mutator, error) {
 		if opts.Enrich {
 			m.enrichPayloads()
 		}
+		if err := m.validatePatternPlaceholders(); err != nil {
+			return nil, err
+		}
 	}
 
+	if opts.AI != nil {
+		if err := m.addAIWords(context.Background()); err != nil {
+			return nil, err
+		}
+	}
 	return m, nil
 }
 
-// SaveRules saves pattern mining result to a file
+// SaveRules saves pattern mining results to a file. With several root
+// domains, each root is saved to its own file named <name>.<root><ext>.
 func (m *Mutator) SaveRules(filename string) error {
-	if m.miner == nil {
+	if len(m.miners) == 0 {
 		return fmt.Errorf("pattern mining is not enabled")
 	}
-	if m.miningResult == nil {
-		return fmt.Errorf("pattern mining result is not available")
+	var missing []string
+	for _, rm := range m.miners {
+		if rm.result == nil {
+			missing = append(missing, rm.root)
+			continue
+		}
+		target := filename
+		if len(m.miners) > 1 {
+			ext := filepath.Ext(filename)
+			target = strings.TrimSuffix(filename, ext) + "." + rm.root + ext
+		}
+		if err := rm.miner.SaveRules(rm.result, target); err != nil {
+			return err
+		}
+		gologger.Info().Msgf("Saved %d patterns to %s", len(rm.result.Patterns), target)
 	}
-	if err := m.miner.SaveRules(m.miningResult, filename); err != nil {
-		return err
+	if len(missing) > 0 {
+		return fmt.Errorf("pattern mining result is not available for %v", missing)
 	}
-	gologger.Info().Msgf("Saved %d patterns to %s", len(m.miningResult.Patterns), filename)
 	return nil
 }
 
 // Execute calculates all permutations using input wordlist and patterns
-// and writes them to a string channel
+// and writes them to a string channel. Output is ordered best first, so a
+// -limit keeps the likeliest names: mined, sibling and learned label names
+// taken in turn, then the configured patterns in order, each across all inputs.
 func (m *Mutator) Execute(ctx context.Context) <-chan string {
-	results := make(chan string, 100)
-	wg := &sync.WaitGroup{}
+	candidates := m.generate(ctx)
+	names := make(chan string, 100)
+	go func() {
+		defer close(names)
+		for c := range candidates {
+			select {
+			case <-ctx.Done():
+				for range candidates {
+				}
+				return
+			case names <- c.name:
+			}
+		}
+	}()
+	return names
+}
 
+// generate is Execute with the source of each name, so ExecuteWithWriter can
+// report how many names each source added.
+func (m *Mutator) generate(ctx context.Context) <-chan candidate {
+	results := make(chan candidate, 100)
 	now := time.Now()
 
-	if m.miner != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-
-			gologger.Info().Msgf("Running pattern mining on %d domains...", len(m.Options.Domains))
-			result, err := m.miner.Mine()
-			if err != nil {
-				gologger.Error().Msgf("pattern mining failed: %v", err)
-				return
-			}
-			m.miningResult = result
-			gologger.Info().Msgf("Discovered %d patterns from input domains", len(result.Patterns))
-
-			seen := make(map[string]bool)
-			for _, sub := range m.Options.Domains {
-				seen[sub] = true
-			}
-			// In discover mode, only use mined patterns
-			generated := m.miner.GenerateFromPatternsWithContext(ctx, m.miningResult.Patterns)
-			for _, subdomain := range generated {
-				if seen[subdomain] {
-					continue
-				}
-				seen[subdomain] = true
-				select {
-				case <-ctx.Done():
-					return
-				case results <- subdomain:
-				}
-			}
-		}()
-	}
-
-	if len(m.Inputs) > 0 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for _, v := range m.Inputs {
-				varMap := getSampleMap(v.GetMap(), m.Options.Payloads)
-				for _, pattern := range m.Options.Patterns {
-					if err := checkMissing(pattern, varMap); err == nil {
-						statement := Replace(pattern, v.GetMap())
-						select {
-						case <-ctx.Done():
-							return
-						default:
-							m.clusterBomb(ctx, statement, results)
-						}
-					} else {
-						gologger.Warning().Msgf("%v : failed to evaluate pattern %v. skipping", err.Error(), pattern)
-					}
-				}
-			}
-		}()
-	}
-
 	go func() {
-		wg.Wait()
-		close(results)
-		atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
+		defer func() {
+			close(results)
+			atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
+		}()
+		if interleave(ctx, results,
+			source{"mined", m.emitMined, 1},
+			// Siblings get two turns: they found the most names per guess at
+			// 10K on the recall benchmark, and three or more found fewer.
+			source{"siblings", m.emitSiblings, 2},
+			source{"labels", m.emitLabels, 1},
+		) {
+			interleave(ctx, results, source{"patterns", m.emitPatterns, 1})
+		}
 	}()
 
-	if !DedupeResults {
+	if !DedupeResults && len(m.Options.Exclude) == 0 {
 		return results
 	}
 
 	// Streaming dedupe so Execute returns before the full Cartesian product is materialized.
 	// Consumers can cancel ctx (e.g. when -limit or -max-size is satisfied) to stop generation early.
-	out := make(chan string, 100)
+	out := make(chan candidate, 100)
 	go func() {
 		defer close(out)
 		seen := make(map[string]struct{})
+		excluded := make(map[string]struct{}, len(m.Options.Exclude))
+		for _, name := range m.Options.Exclude {
+			excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -297,10 +324,15 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 				if !ok {
 					return
 				}
-				if _, dup := seen[val]; dup {
+				if _, dup := seen[val.name]; dup {
 					continue
 				}
-				seen[val] = struct{}{}
+				if _, skip := excluded[strings.ToLower(val.name)]; skip {
+					continue
+				}
+				if DedupeResults {
+					seen[val.name] = struct{}{}
+				}
 				select {
 				case <-ctx.Done():
 					for range results {
@@ -317,23 +349,25 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 // ExecuteWithWriter executes Mutator and writes results directly to type that implements io.Writer interface
 func (m *Mutator) ExecuteWithWriter(Writer io.Writer) error {
 	if Writer == nil {
-		return errorutil.NewWithTag("alterx", "writer destination cannot be nil")
+		return errkit.New("alterx: writer destination cannot be nil")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	resChan := m.Execute(ctx)
+	resChan := m.generate(ctx)
 	m.payloadCount = 0
+	var perSource sourceCounts
 	maxFileSize := m.Options.MaxSize
 	hasLineLimit := m.Options.Limit > 0
 	hasByteBudget := m.Options.MaxSize < math.MaxInt
 
 	for {
-		value, ok := <-resChan
+		c, ok := <-resChan
 		if !ok {
-			gologger.Info().Msgf("Generated %v unique subdomains in %v", m.payloadCount, m.Time())
+			gologger.Info().Msgf("Generated %v unique subdomains in %v%v", m.payloadCount, m.Time(), perSource)
 			return nil
 		}
+		value := c.name
 		if hasLineLimit && m.payloadCount == m.Options.Limit {
 			cancel()
 			continue
@@ -364,6 +398,7 @@ func (m *Mutator) ExecuteWithWriter(Writer io.Writer) error {
 		}
 		maxFileSize -= n
 		m.payloadCount++
+		perSource.add(c.source)
 
 		if hasLineLimit && m.payloadCount == m.Options.Limit {
 			cancel()
@@ -375,7 +410,7 @@ func (m *Mutator) ExecuteWithWriter(Writer io.Writer) error {
 // without actually executing/creating permutations
 func (m *Mutator) EstimateCount() int {
 	counter := 0
-	for _, v := range m.Inputs {
+	for _, v := range m.patternInputs() {
 		varMap := getSampleMap(v.GetMap(), m.Options.Payloads)
 		for _, pattern := range m.Options.Patterns {
 			if err := checkMissing(pattern, varMap); err == nil {
@@ -401,9 +436,19 @@ func (m *Mutator) EstimateCount() int {
 			}
 		}
 	}
-	if m.miner != nil && m.miningResult != nil {
-		counter += int(m.miner.EstimateCount(m.miningResult.Patterns))
+	for _, rm := range m.miners {
+		if rm.result != nil {
+			counter += int(rm.miner.EstimateCount(rm.result.Patterns))
+		}
 	}
+	m.walkSiblings(func(string) bool {
+		counter++
+		return true
+	})
+	m.walkLabels(func(string) bool {
+		counter++
+		return true
+	})
 	return counter
 }
 
@@ -419,7 +464,7 @@ func (m *Mutator) DryRun() int {
 }
 
 // clusterBomb calculates all payloads of clusterbomb attack and sends them to result channel
-func (m *Mutator) clusterBomb(ctx context.Context, template string, results chan string) {
+func (m *Mutator) clusterBomb(ctx context.Context, template string, results chan<- string) {
 	// Early Exit: this is what saves clusterBomb from stackoverflows and reduces
 	// n*len(n) iterations and n recursions
 	varsUsed := getAllVars(template)
@@ -492,6 +537,45 @@ func (m *Mutator) validatePatterns() error {
 	return nil
 }
 
+// validatePatternPlaceholders rejects patterns that reference a placeholder alterx never provides.
+// A placeholder that is missing for some inputs is skipped by design (see clusterBomb), but a name
+// that exists neither as an input variable nor as a payload key is a typo: the pattern is skipped for
+// every input, so the command produces no permutations at all and still exits successfully.
+func (m *Mutator) validatePatternPlaceholders() error {
+	known := map[string]struct{}{
+		"tld": {}, "etld": {}, "sld": {}, "root": {}, "sub": {}, "suffix": {},
+	}
+	for k := range DefaultConfig.Payloads {
+		known[k] = struct{}{}
+	}
+	for k := range m.Options.Payloads {
+		known[k] = struct{}{}
+	}
+
+	available := make([]string, 0, len(known))
+	for k := range known {
+		available = append(available, "{{"+k+"}}")
+	}
+	sort.Strings(available)
+
+	for _, pattern := range m.Options.Patterns {
+		for _, match := range anyTagRegex.FindAllStringSubmatch(pattern, -1) {
+			placeholder := match[1]
+			if _, ok := known[placeholder]; ok {
+				continue
+			}
+			// {{subN}} is documented as an advanced placeholder that only exists for inputs with
+			// more than one subdomain level, so any N is valid
+			if multiLevelVar.MatchString(placeholder) {
+				continue
+			}
+			return fmt.Errorf("pattern %q uses the unknown placeholder {{%s}} (available placeholders: %s, {{subN}})",
+				pattern, placeholder, strings.Join(available, ", "))
+		}
+	}
+	return nil
+}
+
 // enrichPayloads extract possible words and adds them to default wordlist
 func (m *Mutator) enrichPayloads() {
 	var temp bytes.Buffer
@@ -531,4 +615,103 @@ func (m *Mutator) PayloadCount() int {
 func (m *Mutator) Time() string {
 	duration := time.Duration(atomic.LoadInt64(&m.timeTaken))
 	return fmt.Sprintf("%.4fs", duration.Seconds())
+}
+
+// minedPattern is one mined pattern with the density used to rank it.
+type minedPattern struct {
+	miner   *rootMiner
+	pattern string
+	density float64
+}
+
+// emitMined mines every root and sends mined names, densest pattern first.
+// Density is observed names over generated names, so tight patterns that
+// explain many inputs come before broad ones. It reports false when ctx ends.
+func (m *Mutator) emitMined(ctx context.Context, results chan<- string) bool {
+	var ranked []minedPattern
+	for _, rm := range m.miners {
+		// Mine takes no context, so stop between roots once cancelled.
+		if ctx.Err() != nil {
+			return false
+		}
+		gologger.Info().Msgf("Running pattern mining for %s...", rm.root)
+		result, err := rm.miner.Mine()
+		if err != nil {
+			gologger.Error().Msgf("pattern mining failed for %s: %v", rm.root, err)
+			continue
+		}
+		rm.result = result
+		gologger.Info().Msgf("Discovered %d patterns for %s", len(result.Patterns), rm.root)
+		for _, pattern := range result.Patterns {
+			ranked = append(ranked, minedPattern{miner: rm, pattern: pattern, density: patternDensity(result.Metadata[pattern])})
+		}
+	}
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].density > ranked[j].density })
+
+	seen := make(map[string]struct{}, len(m.Options.Domains))
+	for _, sub := range m.Options.Domains {
+		seen[sub] = struct{}{}
+	}
+	for _, mp := range ranked {
+		for _, subdomain := range mp.miner.miner.GenerateFromPatternsWithContext(ctx, []string{mp.pattern}) {
+			if _, ok := seen[subdomain]; ok {
+				continue
+			}
+			seen[subdomain] = struct{}{}
+			select {
+			case <-ctx.Done():
+				return false
+			case results <- subdomain:
+			}
+		}
+	}
+	return ctx.Err() == nil
+}
+
+// patternInputs is the inputs the configured patterns apply to. Discover mode
+// only mines, but its inputs may still be prepared for ai labels, so it
+// returns none there.
+func (m *Mutator) patternInputs() []*Input {
+	if m.Options.Mode == "discover" {
+		return nil
+	}
+	return m.Inputs
+}
+
+// emitPatterns expands each configured pattern across all inputs before
+// moving to the next, so pattern order is output order.
+func (m *Mutator) emitPatterns(ctx context.Context, results chan<- string) bool {
+	for _, pattern := range m.Options.Patterns {
+		for _, v := range m.patternInputs() {
+			if ctx.Err() != nil {
+				return false
+			}
+			varMap := getSampleMap(v.GetMap(), m.Options.Payloads)
+			if err := checkMissing(pattern, varMap); err != nil {
+				gologger.Warning().Msgf("%v : failed to evaluate pattern %v. skipping", err.Error(), pattern)
+				continue
+			}
+			m.clusterBomb(ctx, Replace(pattern, v.GetMap()), results)
+		}
+	}
+	return ctx.Err() == nil
+}
+
+func patternDensity(meta map[string]interface{}) float64 {
+	size, nwords := metaNumber(meta["cluster_size"]), metaNumber(meta["nwords"])
+	if size <= 0 || nwords <= 0 {
+		return 0
+	}
+	return size / nwords
+}
+
+// metaNumber reads a numeric metadata value; the miner stores both int and int64.
+func metaNumber(v interface{}) float64 {
+	switch n := v.(type) {
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	}
+	return 0
 }

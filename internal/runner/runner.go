@@ -16,6 +16,7 @@ import (
 
 type Options struct {
 	Domains            goflags.StringSlice // Subdomains to use as base
+	Exclude            goflags.StringSlice // Names never emitted
 	Patterns           goflags.StringSlice // Input Patterns
 	Payloads           map[string][]string // Input Payloads/WordLists
 	Output             string
@@ -35,6 +36,11 @@ type Options struct {
 	QualityRatio     int
 	NgramsLimit      int
 	SaveRules        string
+	AI               bool
+	AIProvider       string
+	AIModel          string
+	AIBaseURL        string
+	AIWords          int
 	// internal/unexported fields
 	wordlists goflags.RuntimeMap
 }
@@ -47,12 +53,13 @@ func ParseFlags() *Options {
 
 	flagSet.CreateGroup("input", "Input",
 		flagSet.StringSliceVarP(&opts.Domains, "list", "l", nil, "subdomains to use when creating permutations (stdin, comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
-		flagSet.StringSliceVarP(&opts.Patterns, "pattern", "p", nil, "custom permutation patterns input to generate (comma-seperated, file)", goflags.FileCommaSeparatedStringSliceOptions),
+		flagSet.StringSliceVarP(&opts.Patterns, "pattern", "p", nil, "custom permutation patterns input to generate (comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
+		flagSet.StringSliceVarP(&opts.Exclude, "exclude", "ex", nil, "names to never output, e.g. already resolved or tried (comma-separated, file)", goflags.FileCommaSeparatedStringSliceOptions),
 		flagSet.RuntimeMapVarP(&opts.wordlists, "payload", "pp", nil, "custom payload pattern input to replace/use in key=value format (-pp 'word=words.txt')"),
 	)
 
 	flagSet.CreateGroup("output", "Output",
-		flagSet.BoolVarP(&opts.Estimate, "estimate", "es", false, "estimate permutation count without generating payloads"),
+		flagSet.BoolVarP(&opts.Estimate, "estimate", "es", false, "estimate permutation count without generating payloads (excludes mined names)"),
 		flagSet.StringVarP(&opts.Output, "output", "o", "", "output file to write altered subdomain list"),
 		flagSet.SizeVarP(&maxFileSize, "max-size", "ms", "", "Max export data size (kb, mb, gb, tb) (default mb)"),
 		flagSet.BoolVarP(&opts.Verbose, "verbose", "v", false, "display verbose output"),
@@ -68,13 +75,21 @@ func ParseFlags() *Options {
 	)
 
 	flagSet.CreateGroup("pattern-mining", "Pattern Mining",
-		flagSet.StringVarP(&opts.Mode, "mode", "m", "default", "pattern mode: 'default' (user/default patterns), 'discover' (mined only), 'both' (combined)"),
+		flagSet.StringVarP(&opts.Mode, "mode", "m", "both", "pattern mode: 'both' (default and mined patterns), 'default' (user/default patterns only), 'discover' (mined only)"),
 		flagSet.IntVar(&opts.MinDistance, "min-distance", 2, "minimum levenshtein distance for clustering"),
 		flagSet.IntVar(&opts.MaxDistance, "max-distance", 10, "maximum levenshtein distance for clustering"),
 		flagSet.IntVar(&opts.PatternThreshold, "pattern-threshold", 500, "pattern threshold for filtering low-quality patterns"),
 		flagSet.IntVar(&opts.QualityRatio, "quality-ratio", 25, "pattern quality ratio threshold (synthetic/observed ratio)"),
 		flagSet.IntVar(&opts.NgramsLimit, "ngrams-limit", 0, "limit number of n-grams to process (0 = no limit)"),
 		flagSet.StringVar(&opts.SaveRules, "save-rules", "", "save discovered patterns and metadata to JSON file (only works with discover/both modes)"),
+	)
+
+	flagSet.CreateGroup("ai", "AI",
+		flagSet.BoolVar(&opts.AI, "ai", false, "try llm suggested words as labels under each suffix (sends input subdomains to the provider)"),
+		flagSet.StringVarP(&opts.AIProvider, "ai-provider", "aip", "", "llm provider (openai, anthropic, ollama, openrouter, groq, together, ...)"),
+		flagSet.StringVarP(&opts.AIModel, "ai-model", "aim", "", "llm model name"),
+		flagSet.StringVarP(&opts.AIBaseURL, "ai-base-url", "aiu", "", "custom endpoint url (openai-compatible unless -ai-provider is anthropic)"),
+		flagSet.IntVarP(&opts.AIWords, "ai-words", "aiw", 100, "maximum number of llm suggested words"),
 	)
 
 	flagSet.CreateGroup("update", "Update",

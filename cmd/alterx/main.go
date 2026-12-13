@@ -7,6 +7,8 @@ import (
 	"github.com/projectdiscovery/alterx"
 	"github.com/projectdiscovery/alterx/internal/runner"
 	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/gologger/levels"
+	"github.com/projectdiscovery/utils/llm"
 )
 
 func main() {
@@ -26,6 +28,7 @@ func main() {
 	// Build alterx options with all modes supported
 	alterOpts := alterx.Options{
 		Domains:          cliOpts.Domains,
+		Exclude:          cliOpts.Exclude,
 		Patterns:         cliOpts.Patterns,
 		Payloads:         cliOpts.Payloads,
 		Limit:            cliOpts.Limit,
@@ -38,6 +41,13 @@ func main() {
 		QualityRatio:     float64(cliOpts.QualityRatio),
 		NgramsLimit:      cliOpts.NgramsLimit,
 		MaxLength:        1000,
+	}
+	if cliOpts.AI {
+		// The api key is read from LLM_API_KEY, never a flag, so it stays out of shell history.
+		alterOpts.AI = &alterx.AIOptions{
+			Config: llm.Config{Provider: cliOpts.AIProvider, Model: cliOpts.AIModel, BaseURL: cliOpts.AIBaseURL},
+			Words:  cliOpts.AIWords,
+		}
 	}
 
 	if cliOpts.PermutationConfig != "" {
@@ -59,6 +69,12 @@ func main() {
 	}
 
 	if cliOpts.Estimate {
+		if !cliOpts.Silent && (m.Options.Mode == "both" || m.Options.Mode == "discover") {
+			if !cliOpts.Verbose {
+				gologger.DefaultLogger.SetMaxLevel(levels.LevelWarning)
+			}
+			gologger.Warning().Msg("mined names are not counted in the estimate. Use -m default to generate without mining.")
+		}
 		estimated := m.EstimateCount()
 		gologger.Info().Msgf("Estimated Payloads (including duplicates): %v", estimated)
 		return
