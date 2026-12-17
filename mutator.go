@@ -287,10 +287,10 @@ func (m *Mutator) SaveRules(filename string) error {
 	return nil
 }
 
-// LoadRules reads the patterns of a file written by SaveRules, densest first,
-// for Options.Rules.
-func LoadRules(filename string) ([]string, error) {
-	return patternmining.LoadRules(filename)
+// LoadRules reads the patterns of files written by SaveRules, densest first
+// across all files, for Options.Rules.
+func LoadRules(filenames ...string) ([]string, error) {
+	return patternmining.LoadRules(filenames...)
 }
 
 // loadedPatterns returns the loaded rules anchored to the root of rm,

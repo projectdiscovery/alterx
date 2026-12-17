@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/projectdiscovery/alterx/internal/patternmining"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -103,7 +104,7 @@ func ruleLabels(rule string) (string, bool) {
 	if labels == "" {
 		return "", false
 	}
-	if _, err := regexp.Compile(labels); err != nil {
+	if !patternmining.ValidPattern(labels) {
 		return "", false
 	}
 	return labels, true

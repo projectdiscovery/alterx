@@ -236,3 +236,20 @@ func TestLoadRulesDensestFirst(t *testing.T) {
 	_, err = LoadRules(file)
 	require.ErrorContains(t, err, file)
 }
+
+func TestLoadRulesRanksAcrossFiles(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, pattern string, size, nwords int) string {
+		file := filepath.Join(dir, name)
+		data := fmt.Sprintf(`{"steps":[{"step":"no_prefix","entries":[{"pattern":%q,"meta":{"mode":"no_prefix","cluster_size":%d,"nwords":%d}}]}]}`, pattern, size, nwords)
+		require.NoError(t, os.WriteFile(file, []byte(data), 0o600))
+		return file
+	}
+	loose := write("a.json", "loose[0-9].example.com", 2, 10)
+	tight := write("b.json", "tight-(a|b).example.org", 2, 2)
+	tie := write("c.json", "tie[0-9].example.net", 2, 10)
+
+	rules, err := LoadRules(loose, tight, tie)
+	require.NoError(t, err)
+	require.Equal(t, []string{"tight-(a|b).example.org", "loose[0-9].example.com", "tie[0-9].example.net"}, rules)
+}

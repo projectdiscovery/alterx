@@ -13,6 +13,7 @@ func TestRuleLabels(t *testing.T) {
 		"api-(dev|prod)-[0-9].example.com": "api-(dev|prod)-[0-9]",
 		"(a|b).dev.example.co.uk":          "(a|b).dev",
 		"api.example.com":                  "api",
+		"(*|api)(1)?.example.com":          "(*|api)(1)?",
 	} {
 		got, ok := ruleLabels(rule)
 		require.True(t, ok, rule)
