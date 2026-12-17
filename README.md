@@ -98,6 +98,7 @@ INPUT:
 OUTPUT:
    -es, -estimate      estimate permutation count without generating payloads (excludes mined names)
    -o, -output string  output file to write altered subdomain list
+   -j, -jsonl          write output in JSONL format, with each name's root domain and source
    -ms, -max-size int  Max export data size (kb, mb, gb, tb) (default mb)
    -v, -verbose        display verbose output
    -silent             display results only
