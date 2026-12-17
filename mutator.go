@@ -9,6 +9,7 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -300,7 +301,7 @@ func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 		}
 	}()
 
-	if !DedupeResults && len(m.Options.Exclude) == 0 {
+	if !DedupeResults && len(m.Options.Exclude) == 0 && len(m.Options.Domains) == 0 {
 		return results
 	}
 
@@ -310,8 +311,9 @@ func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 	go func() {
 		defer close(out)
 		seen := make(map[string]struct{})
-		excluded := make(map[string]struct{}, len(m.Options.Exclude))
-		for _, name := range m.Options.Exclude {
+		excluded := make(map[string]struct{}, len(m.Options.Exclude)+len(m.Options.Domains))
+		// Inputs are known already, so guessing them again only uses budget.
+		for _, name := range slices.Concat(m.Options.Exclude, m.Options.Domains) {
 			excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
 		}
 		for {
