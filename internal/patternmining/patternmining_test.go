@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -213,4 +215,24 @@ func TestNgramRulesSkipsKnownClosurePatterns(t *testing.T) {
 	require.NotEmpty(t, miner.rules, "the prefix group should have closures that make good rules")
 
 	require.Equal(t, prefixRules, miner.ngramRules(hosts, "ap"))
+}
+
+func TestLoadRulesDensestFirst(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "rules.json")
+	require.NoError(t, os.WriteFile(file, []byte(`{"steps":[
+		{"step":"no_prefix","entries":[
+			{"pattern":"loose[0-9].example.com","meta":{"mode":"no_prefix","cluster_size":2,"nwords":10}},
+			{"pattern":"nometa.example.com"}]},
+		null,
+		{"step":"ngram","entries":[
+			{"pattern":"tight-(a|b).example.com","meta":{"mode":"ngram","cluster_size":2,"nwords":2}},
+			null]}]}`), 0o600))
+
+	rules, err := LoadRules(file)
+	require.NoError(t, err)
+	require.Equal(t, []string{"tight-(a|b).example.com", "loose[0-9].example.com", "nometa.example.com"}, rules)
+
+	require.NoError(t, os.WriteFile(file, []byte("not json"), 0o600))
+	_, err = LoadRules(file)
+	require.ErrorContains(t, err, file)
 }

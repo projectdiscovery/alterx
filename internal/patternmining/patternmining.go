@@ -468,6 +468,43 @@ func (m *Miner) SaveRules(result *Result, filename string) error {
 	return enc.Encode(grouped)
 }
 
+// LoadRules reads the patterns of a file written by SaveRules, densest
+// first: a rule that generated few names per name it explained fit its
+// inputs tightly, so it is the better guess elsewhere too.
+func LoadRules(filename string) ([]string, error) {
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return nil, err
+	}
+	var saved RulesOutput
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return nil, fmt.Errorf("%s: %w", filename, err)
+	}
+	var entries []*RuleEntry
+	for _, step := range saved.Steps {
+		if step == nil {
+			continue
+		}
+		for _, entry := range step.Entries {
+			if entry != nil && entry.Pattern != "" {
+				entries = append(entries, entry)
+			}
+		}
+	}
+	density := func(e *RuleEntry) float64 {
+		if e.Meta == nil || e.Meta.Nwords <= 0 {
+			return 0
+		}
+		return float64(e.Meta.ClusterSize) / float64(e.Meta.Nwords)
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return density(entries[i]) > density(entries[j]) })
+	patterns := make([]string, len(entries))
+	for i, entry := range entries {
+		patterns[i] = entry.Pattern
+	}
+	return patterns, nil
+}
+
 // EstimateCount estimates the number of subdomains that would be generated from patterns
 // This uses the DFA's NumWords method to count without actually generating strings
 func (m *Miner) EstimateCount(patterns []string) int64 {

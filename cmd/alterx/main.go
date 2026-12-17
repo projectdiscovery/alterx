@@ -50,6 +50,14 @@ func main() {
 		}
 	}
 
+	for _, file := range cliOpts.LoadRules {
+		rules, err := alterx.LoadRules(file)
+		if err != nil {
+			gologger.Fatal().Msgf("failed to load rules: %v", err)
+		}
+		alterOpts.Rules = append(alterOpts.Rules, rules...)
+	}
+
 	if cliOpts.PermutationConfig != "" {
 		config, err := alterx.NewConfig(cliOpts.PermutationConfig)
 		if err != nil {

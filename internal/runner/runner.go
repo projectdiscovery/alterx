@@ -36,6 +36,7 @@ type Options struct {
 	QualityRatio     int
 	NgramsLimit      int
 	SaveRules        string
+	LoadRules        goflags.StringSlice
 	AI               bool
 	AIProvider       string
 	AIModel          string
@@ -82,6 +83,7 @@ func ParseFlags() *Options {
 		flagSet.IntVar(&opts.QualityRatio, "quality-ratio", 25, "pattern quality ratio threshold (synthetic/observed ratio)"),
 		flagSet.IntVar(&opts.NgramsLimit, "ngrams-limit", 0, "limit number of n-grams to process (0 = no limit)"),
 		flagSet.StringVar(&opts.SaveRules, "save-rules", "", "save discovered patterns and metadata to JSON file (only works with discover/both modes)"),
+		flagSet.StringSliceVar(&opts.LoadRules, "load-rules", nil, "try patterns saved with -save-rules under every root of the input (comma-separated)", goflags.CommaSeparatedStringSliceOptions),
 	)
 
 	flagSet.CreateGroup("ai", "AI",

@@ -89,3 +89,22 @@ func groupByRootDomain(domains []string) (roots []string, groups map[string][]st
 	}
 	return roots, groups, skipped
 }
+
+// ruleLabels returns the part of a saved rule left of its root domain, so the
+// rule can be tried under other roots. Every saved rule ends with its root as
+// literal text, so the root is the registrable domain of that text.
+func ruleLabels(rule string) (string, bool) {
+	tail := strings.TrimPrefix(rule[strings.LastIndexAny(rule, `()[]{}|?*+\`)+1:], ".")
+	root, err := publicsuffix.EffectiveTLDPlusOne(tail)
+	if err != nil || !strings.HasSuffix(rule, "."+root) {
+		return "", false
+	}
+	labels := strings.TrimSuffix(rule, "."+root)
+	if labels == "" {
+		return "", false
+	}
+	if _, err := regexp.Compile(labels); err != nil {
+		return "", false
+	}
+	return labels, true
+}
