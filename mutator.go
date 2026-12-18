@@ -68,6 +68,10 @@ type Options struct {
 	// custom patterns. Nil disables it.
 	// Input subdomains are sent to the configured provider.
 	AI *AIOptions
+	// Rules are patterns saved by SaveRules, read with LoadRules. In discover
+	// and both modes they are tried under every root of Domains, after the
+	// patterns mined from Domains.
+	Rules []string
 }
 
 func (v *Options) Validate() error {
@@ -77,6 +81,9 @@ func (v *Options) Validate() error {
 	}
 	if v.Mode != "default" && v.Mode != "discover" && v.Mode != "both" {
 		return fmt.Errorf("invalid mode: %s (must be 'default', 'discover', or 'both')", v.Mode)
+	}
+	if len(v.Rules) > 0 && v.Mode == "default" {
+		return fmt.Errorf("rules need 'discover' or 'both' mode")
 	}
 	// auto fill default values
 	if v.MinDistance == 0 {
@@ -115,6 +122,8 @@ type Mutator struct {
 	// labels are tried under every suffix of the inputs. Like siblings, they
 	// are set only with the default patterns.
 	labels []string
+	// rules hold the labels part of each loaded rule, without its root.
+	rules []string
 }
 
 // rootMiner mines the inputs of one root domain. Patterns are anchored to a
@@ -123,6 +132,15 @@ type rootMiner struct {
 	root   string
 	miner  *patternmining.Miner
 	result *patternmining.Result
+}
+
+// mined reports whether mining this root already found pattern.
+func (rm *rootMiner) mined(pattern string) bool {
+	if rm.result == nil {
+		return false
+	}
+	_, ok := rm.result.Metadata[pattern]
+	return ok
 }
 
 // New creates and returns new mutator instance from options.
@@ -172,6 +190,19 @@ func New(opts *Options) (*Mutator, error) {
 				MaxLength:        m.Options.MaxLength,
 				NgramsLimit:      m.Options.NgramsLimit,
 			})})
+		}
+		var invalid []string
+		for _, rule := range opts.Rules {
+			labels, ok := ruleLabels(rule)
+			if !ok {
+				invalid = append(invalid, rule)
+				continue
+			}
+			m.rules = append(m.rules, labels)
+		}
+		m.rules = sliceutil.Dedupe(m.rules)
+		if len(invalid) > 0 {
+			gologger.Warning().Msgf("skipping %d invalid rules: %v", len(invalid), invalid)
 		}
 	}
 
@@ -254,6 +285,24 @@ func (m *Mutator) SaveRules(filename string) error {
 		return fmt.Errorf("pattern mining result is not available for %v", missing)
 	}
 	return nil
+}
+
+// LoadRules reads the patterns of files written by SaveRules, densest first
+// across all files, for Options.Rules.
+func LoadRules(filenames ...string) ([]string, error) {
+	return patternmining.LoadRules(filenames...)
+}
+
+// loadedPatterns returns the loaded rules anchored to the root of rm,
+// leaving out those mining found again.
+func (m *Mutator) loadedPatterns(rm *rootMiner) []string {
+	var patterns []string
+	for _, labels := range m.rules {
+		if pattern := labels + "." + rm.root; !rm.mined(pattern) {
+			patterns = append(patterns, pattern)
+		}
+	}
+	return patterns
 }
 
 // Execute calculates all permutations using input wordlist and patterns
@@ -440,6 +489,7 @@ func (m *Mutator) EstimateCount() int {
 		if rm.result != nil {
 			counter += int(rm.miner.EstimateCount(rm.result.Patterns))
 		}
+		counter += int(rm.miner.EstimateCount(m.loadedPatterns(rm)))
 	}
 	m.walkSiblings(func(string) bool {
 		counter++
@@ -647,6 +697,15 @@ func (m *Mutator) emitMined(ctx context.Context, results chan<- string) bool {
 		}
 	}
 	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].density > ranked[j].density })
+	// Loaded rules come after the rules mined from this input, which fit it
+	// best. Each rule is tried under every root before the next one.
+	for _, labels := range m.rules {
+		for _, rm := range m.miners {
+			if pattern := labels + "." + rm.root; !rm.mined(pattern) {
+				ranked = append(ranked, minedPattern{miner: rm, pattern: pattern})
+			}
+		}
+	}
 
 	seen := make(map[string]struct{}, len(m.Options.Domains))
 	for _, sub := range m.Options.Domains {

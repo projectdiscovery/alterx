@@ -295,6 +295,15 @@ $ cat round.txt >> tried.txt
 # repeat the last three commands
 ```
 
+### Reusing mined rules
+
+Rules mined from one domain often fit related ones, such as an acquisition or a new scope. Save them with `-save-rules`, then try them under every root of another input with `-load-rules`. They run after the rules mined from that input. With several roots, `-save-rules rules.json` writes one file per root, such as `rules.example.com.json`; pass them all to `-load-rules`, comma-separated.
+
+```console
+$ chaos -d example.com | alterx -save-rules rules.json -silent > /dev/null
+$ chaos -d example.org | alterx -load-rules rules.json -silent
+```
+
 **For more information, please checkout the release blog** - https://blog.projectdiscovery.io/introducing-alterx-simplifying-active-subdomain-enumeration-with-patterns/
 
 

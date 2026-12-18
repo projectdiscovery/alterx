@@ -468,6 +468,46 @@ func (m *Miner) SaveRules(result *Result, filename string) error {
 	return enc.Encode(grouped)
 }
 
+// LoadRules reads the patterns of files written by SaveRules, densest first
+// across all files: a rule that generated few names per name it explained
+// fit its inputs tightly, so it is the better guess elsewhere too. Ties keep
+// file order.
+func LoadRules(filenames ...string) ([]string, error) {
+	var entries []*RuleEntry
+	for _, filename := range filenames {
+		data, err := os.ReadFile(filename)
+		if err != nil {
+			return nil, err
+		}
+		var saved RulesOutput
+		if err := json.Unmarshal(data, &saved); err != nil {
+			return nil, fmt.Errorf("%s: %w", filename, err)
+		}
+		for _, step := range saved.Steps {
+			if step == nil {
+				continue
+			}
+			for _, entry := range step.Entries {
+				if entry != nil && entry.Pattern != "" {
+					entries = append(entries, entry)
+				}
+			}
+		}
+	}
+	density := func(e *RuleEntry) float64 {
+		if e.Meta == nil || e.Meta.Nwords <= 0 {
+			return 0
+		}
+		return float64(e.Meta.ClusterSize) / float64(e.Meta.Nwords)
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return density(entries[i]) > density(entries[j]) })
+	patterns := make([]string, len(entries))
+	for i, entry := range entries {
+		patterns[i] = entry.Pattern
+	}
+	return patterns, nil
+}
+
 // EstimateCount estimates the number of subdomains that would be generated from patterns
 // This uses the DFA's NumWords method to count without actually generating strings
 func (m *Miner) EstimateCount(patterns []string) int64 {
@@ -576,6 +616,14 @@ func (m *Miner) countWords(regex string, nkeys int) int64 {
 		return dank.NewDankEncoder(pattern, 256).NumWords(1, 256)
 	}
 	return int64(dank.CountWords(pattern, int(limit)))
+}
+
+// ValidPattern reports whether the generator accepts pattern. Rules mined
+// from wildcard inputs hold a literal *, which is valid only once escaped the
+// way the generator escapes it.
+func ValidPattern(pattern string) bool {
+	_, err := regexp.Compile(escapeForDankEncoder(pattern))
+	return err == nil
 }
 
 func (m *Miner) preparePattern(p string) string {
