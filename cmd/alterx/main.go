@@ -34,6 +34,7 @@ func main() {
 		Limit:            cliOpts.Limit,
 		Enrich:           cliOpts.Enrich,
 		MaxSize:          cliOpts.MaxSize,
+		JSONL:            cliOpts.JSONL,
 		Mode:             cliOpts.Mode,
 		MinDistance:      cliOpts.MinDistance,
 		MaxDistance:      cliOpts.MaxDistance,

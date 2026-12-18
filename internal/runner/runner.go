@@ -23,6 +23,7 @@ type Options struct {
 	Config             string
 	PermutationConfig  string
 	Estimate           bool
+	JSONL              bool
 	DisableUpdateCheck bool
 	Verbose            bool
 	Silent             bool
@@ -62,6 +63,7 @@ func ParseFlags() *Options {
 		flagSet.BoolVarP(&opts.Estimate, "estimate", "es", false, "estimate permutation count without generating payloads (excludes mined names)"),
 		flagSet.StringVarP(&opts.Output, "output", "o", "", "output file to write altered subdomain list"),
 		flagSet.SizeVarP(&maxFileSize, "max-size", "ms", "", "Max export data size (kb, mb, gb, tb) (default mb)"),
+		flagSet.BoolVarP(&opts.JSONL, "jsonl", "j", false, "write output in JSONL format, with each name's root domain and source"),
 		flagSet.BoolVarP(&opts.Verbose, "verbose", "v", false, "display verbose output"),
 		flagSet.BoolVar(&opts.Silent, "silent", false, "display results only"),
 		flagSet.CallbackVar(printVersion, "version", "display alterx version"),
