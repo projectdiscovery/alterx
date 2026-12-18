@@ -300,7 +300,7 @@ func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 		}
 	}()
 
-	if !DedupeResults && len(m.Options.Exclude) == 0 {
+	if !DedupeResults && len(m.Options.Exclude) == 0 && len(m.Options.Domains) == 0 {
 		return results
 	}
 
@@ -310,9 +310,15 @@ func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 	go func() {
 		defer close(out)
 		seen := make(map[string]struct{})
-		excluded := make(map[string]struct{}, len(m.Options.Exclude))
+		excluded := make(map[string]struct{}, len(m.Options.Exclude)+len(m.Options.Domains))
+		// Inputs are known already, so guessing them again only uses budget.
 		for _, name := range m.Options.Exclude {
 			excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+		}
+		for _, domain := range m.Options.Domains {
+			if host, err := inputHost(domain); err == nil {
+				excluded[host] = struct{}{}
+			}
 		}
 		for {
 			select {
@@ -648,10 +654,7 @@ func (m *Mutator) emitMined(ctx context.Context, results chan<- string) bool {
 	}
 	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].density > ranked[j].density })
 
-	seen := make(map[string]struct{}, len(m.Options.Domains))
-	for _, sub := range m.Options.Domains {
-		seen[sub] = struct{}{}
-	}
+	seen := make(map[string]struct{})
 	for _, mp := range ranked {
 		for _, subdomain := range mp.miner.miner.GenerateFromPatternsWithContext(ctx, []string{mp.pattern}) {
 			if _, ok := seen[subdomain]; ok {
