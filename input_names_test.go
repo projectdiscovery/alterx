@@ -10,7 +10,7 @@ import (
 )
 
 func TestInputsAreNeverOutput(t *testing.T) {
-	inputs := []string{"api-prod-1.example.com", "api-dev-1.example.com", "Www.Example.com"}
+	inputs := []string{"api-prod-1.example.com", "api-dev-1.example.com", "Www.Example.com", "https://web-prod-1.example.com", "web-dev-1.example.com:443"}
 	for _, mode := range []string{"default", "both"} {
 		m, err := New(&Options{Mode: mode, Domains: inputs, MaxSize: math.MaxInt})
 		require.NoError(t, err)
@@ -21,7 +21,9 @@ func TestInputsAreNeverOutput(t *testing.T) {
 			got[strings.ToLower(name)] = true
 		}
 		for _, in := range inputs {
-			require.False(t, got[strings.ToLower(in)], "%s mode output input %s", mode, in)
+			host, err := inputHost(in)
+			require.NoError(t, err)
+			require.False(t, got[host], "%s mode output input %s", mode, in)
 		}
 	}
 }

@@ -43,26 +43,29 @@ func (i *Input) GetMap() map[string]interface{} {
 	return m
 }
 
+// inputHost returns the host name an input stands for, so a URL, a host:port
+// and a bare name of the same host compare equal.
+func inputHost(input string) (string, error) {
+	URL, err := urlutil.Parse(input)
+	if err != nil {
+		return "", err
+	}
+	// publicsuffix only knows lower case names and rejects the trailing dot
+	return strings.ToLower(strings.TrimSuffix(URL.Hostname(), ".")), nil
+}
+
 // NewInput parses URL to Input Vars
 func NewInput(inputURL string) (*Input, error) {
-	URL, err := urlutil.Parse(inputURL)
+	hostname, err := inputHost(inputURL)
 	if err != nil {
 		return nil, err
 	}
-	// check if hostname contains *
-	if strings.Contains(URL.Hostname(), "*") {
-		if strings.HasPrefix(URL.Hostname(), "*.") {
-			tmp := strings.TrimPrefix(URL.Hostname(), "*.")
-			URL.Host = strings.Replace(URL.Host, URL.Hostname(), tmp, 1)
-		}
-		// if * is present in middle ex: prod.*.hackerone.com
-		// skip it
-		if strings.Contains(URL.Hostname(), "*") {
-			return nil, fmt.Errorf("input %v is not a valid url , skipping", inputURL)
-		}
+	hostname = strings.TrimPrefix(hostname, "*.")
+	// if * is present in middle ex: prod.*.hackerone.com
+	// skip it
+	if strings.Contains(hostname, "*") {
+		return nil, fmt.Errorf("input %v is not a valid url , skipping", inputURL)
 	}
-	// publicsuffix only knows lower case names and rejects the trailing dot
-	hostname := strings.ToLower(strings.TrimSuffix(URL.Hostname(), "."))
 	ivar := &Input{}
 	suffix, _ := publicsuffix.PublicSuffix(hostname)
 	if strings.Contains(suffix, ".") {
