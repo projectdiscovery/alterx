@@ -43,6 +43,10 @@ func TestJSONLMatchesPlainOutput(t *testing.T) {
 	require.True(t, sources["mined"] && sources["siblings"] && sources["labels"], sources)
 }
 
+func TestJSONLRootOfMixedCaseName(t *testing.T) {
+	require.JSONEq(t, `{"host":"API.EXAMPLE.CO.UK","root":"example.co.uk","source":"mined"}`, string(candidate{"API.EXAMPLE.CO.UK", "mined"}.jsonLine()))
+}
+
 func TestJSONLRootOfNameWithoutRegistrableDomain(t *testing.T) {
 	require.JSONEq(t, `{"host":"co.uk","source":"patterns"}`, string(candidate{"co.uk", "patterns"}.jsonLine()))
 }

@@ -28,7 +28,7 @@ type candidate struct {
 // jsonLine is the -jsonl record of c, newline terminated. Root is empty for
 // names without a registrable domain.
 func (c candidate) jsonLine() []byte {
-	root, _ := publicsuffix.EffectiveTLDPlusOne(c.name)
+	root, _ := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(c.name))
 	line, _ := json.Marshal(struct {
 		Host   string `json:"host"`
 		Root   string `json:"root,omitempty"`
