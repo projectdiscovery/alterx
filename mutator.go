@@ -67,6 +67,9 @@ type Options struct {
 	// custom patterns. Nil disables it.
 	// Input subdomains are sent to the configured provider.
 	AI *AIOptions
+	// JSONL makes ExecuteWithWriter write one JSON object per name, with its
+	// root domain and the source that produced it, instead of plain lines.
+	JSONL bool
 	// Rules are patterns saved by SaveRules, read with LoadRules. In discover
 	// and both modes they are tried under every root of Domains, after the
 	// patterns mined from Domains.
@@ -419,6 +422,9 @@ func (m *Mutator) ExecuteWithWriter(Writer io.Writer) error {
 		}
 
 		outputData := []byte(value + "\n")
+		if m.Options.JSONL {
+			outputData = c.jsonLine()
+		}
 		if len(outputData) > maxFileSize {
 			maxFileSize = 0
 			if hasByteBudget {
