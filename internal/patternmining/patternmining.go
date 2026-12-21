@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"regexp"
@@ -450,6 +451,17 @@ func (m *Miner) generateNgrams(limit int) []string {
 
 // SaveRules writes discovered patterns and metadata to a single JSON file
 func (m *Miner) SaveRules(result *Result, filename string) error {
+	return SaveRules(filename, result)
+}
+
+// SaveRules writes the patterns and metadata of several results to one JSON
+// file. Patterns end in their root domain, so results of different roots do
+// not collide.
+func SaveRules(filename string, results ...*Result) (err error) {
+	metadata := map[string]map[string]interface{}{}
+	for _, result := range results {
+		maps.Copy(metadata, result.Metadata)
+	}
 	f, err := os.Create(filename)
 	if err != nil {
 		return err
@@ -459,13 +471,47 @@ func (m *Miner) SaveRules(result *Result, filename string) error {
 			err = closeErr
 		}
 	}()
+	return json.NewEncoder(f).Encode(groupRulesByStep(metadata))
+}
 
-	// Group patterns by step with metadata
-	grouped := m.groupRulesByStep(result.Metadata)
-
-	// Write as compact JSON
-	enc := json.NewEncoder(f)
-	return enc.Encode(grouped)
+// LoadRules reads the patterns of files written by SaveRules, densest first
+// across all files: a rule that generated few names per name it explained
+// fit its inputs tightly, so it is the better guess elsewhere too. Ties keep
+// file order.
+func LoadRules(filenames ...string) ([]string, error) {
+	var entries []*RuleEntry
+	for _, filename := range filenames {
+		data, err := os.ReadFile(filename)
+		if err != nil {
+			return nil, err
+		}
+		var saved RulesOutput
+		if err := json.Unmarshal(data, &saved); err != nil {
+			return nil, fmt.Errorf("%s: %w", filename, err)
+		}
+		for _, step := range saved.Steps {
+			if step == nil {
+				continue
+			}
+			for _, entry := range step.Entries {
+				if entry != nil && entry.Pattern != "" {
+					entries = append(entries, entry)
+				}
+			}
+		}
+	}
+	density := func(e *RuleEntry) float64 {
+		if e.Meta == nil || e.Meta.Nwords <= 0 {
+			return 0
+		}
+		return float64(e.Meta.ClusterSize) / float64(e.Meta.Nwords)
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return density(entries[i]) > density(entries[j]) })
+	patterns := make([]string, len(entries))
+	for i, entry := range entries {
+		patterns[i] = entry.Pattern
+	}
+	return patterns, nil
 }
 
 // EstimateCount estimates the number of subdomains that would be generated from patterns
@@ -578,6 +624,20 @@ func (m *Miner) countWords(regex string, nkeys int) int64 {
 	return int64(dank.CountWords(pattern, int(limit)))
 }
 
+// ValidPattern reports whether the generator accepts pattern. Rules mined
+// from wildcard inputs hold a literal *, which is valid only once escaped the
+// way the generator escapes it.
+func ValidPattern(pattern string) (ok bool) {
+	escaped := escapeForDankEncoder(pattern)
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	dank.NewDankEncoder(escaped, maxDNSNameLength)
+	return true
+}
+
 func (m *Miner) preparePattern(p string) string {
 	return escapeForDankEncoder(p)
 }
@@ -629,7 +689,7 @@ func (m *Miner) firstToken(host string) string {
 	return tokens[0][0][0]
 }
 
-func (m *Miner) groupRulesByStep(rules map[string]map[string]interface{}) *RulesOutput {
+func groupRulesByStep(rules map[string]map[string]interface{}) *RulesOutput {
 	groups := map[string][]*RuleEntry{
 		"no_prefix":    {},
 		"ngram":        {},
