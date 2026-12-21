@@ -29,6 +29,38 @@ func TestInputsAreNeverOutput(t *testing.T) {
 	}
 }
 
+func TestWildcardAndTrailingDotInputsAreNeverOutput(t *testing.T) {
+	cases := []struct {
+		name string
+		opts Options
+		skip string
+	}{
+		{"wildcard", Options{Domains: []string{"*.api.example.com"}, Patterns: []string{"{{sub}}.{{root}}", "www.{{root}}"}}, "api.example.com"},
+		{"trailing dot", Options{Domains: []string{"example.com."}, Patterns: []string{"{{root}}.", "new.{{root}}"}}, "example.com"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.opts.MaxSize = math.MaxInt
+			m, err := New(&tc.opts)
+			require.NoError(t, err)
+			var buff bytes.Buffer
+			require.NoError(t, m.ExecuteWithWriter(&buff))
+			require.NotEmpty(t, strings.Fields(buff.String()))
+			for _, name := range strings.Fields(buff.String()) {
+				require.NotEqual(t, tc.skip, strings.TrimSuffix(strings.ToLower(name), "."), "output input %s", name)
+			}
+		})
+	}
+}
+
+func TestExcludeStillWorksWithInputs(t *testing.T) {
+	m, err := New(&Options{Domains: []string{"example.com"}, Patterns: []string{"a.{{root}}", "b.{{root}}", "{{root}}"}, Exclude: []string{"A.example.com"}, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	var buff bytes.Buffer
+	require.NoError(t, m.ExecuteWithWriter(&buff))
+	require.Equal(t, []string{"b.example.com"}, strings.Fields(buff.String()))
+}
+
 // Mined patterns regenerate inputs, and every name a source sends costs one of
 // its interleave turns, so emitMined must skip inputs itself.
 func TestMinedSkipsInputs(t *testing.T) {

@@ -321,7 +321,8 @@ func (m *Mutator) outputFilter() func(name string) bool {
 	}
 	for _, domain := range m.Options.Domains {
 		if host, err := inputHost(domain); err == nil {
-			excluded[host] = struct{}{}
+			// NewInput generates a wildcard input as its bare name
+			excluded[strings.TrimPrefix(host, "*.")] = struct{}{}
 		}
 	}
 	return func(name string) bool {
@@ -329,6 +330,10 @@ func (m *Mutator) outputFilter() func(name string) bool {
 			return false
 		}
 		if _, skip := excluded[strings.ToLower(name)]; skip {
+			return false
+		}
+		// a candidate with a trailing dot is the same host as its input
+		if _, skip := excluded[strings.TrimSuffix(strings.ToLower(name), ".")]; skip {
 			return false
 		}
 		if DedupeResults {
