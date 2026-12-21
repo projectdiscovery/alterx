@@ -23,7 +23,7 @@ func sends(names ...string) source {
 
 func TestInterleaveTakesPhasesInTurn(t *testing.T) {
 	results := make(chan candidate, 10)
-	require.True(t, interleave(context.Background(), results, sends("a1", "a2", "a3"), sends(), sends("b1")))
+	require.True(t, interleave(context.Background(), results, nil, sends("a1", "a2", "a3"), sends(), sends("b1")))
 	close(results)
 	var got []string
 	for c := range results {
@@ -36,7 +36,7 @@ func TestInterleaveGivesEachSourceItsTurns(t *testing.T) {
 	results := make(chan candidate, 10)
 	twice := sends("b1", "b2", "b3")
 	twice.turns = 2
-	require.True(t, interleave(context.Background(), results, sends("a1", "a2"), twice))
+	require.True(t, interleave(context.Background(), results, nil, sends("a1", "a2"), twice))
 	close(results)
 	var got []string
 	for c := range results {
@@ -49,7 +49,7 @@ func TestInterleaveStopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	results := make(chan candidate)
 	done := make(chan bool)
-	go func() { done <- interleave(ctx, results, sends("a1", "a2"), sends("b1")) }()
+	go func() { done <- interleave(ctx, results, nil, sends("a1", "a2"), sends("b1")) }()
 	require.Equal(t, "a1", (<-results).name)
 	cancel()
 	require.False(t, <-done)
@@ -63,7 +63,7 @@ func TestInterleaveCancelDoesNotWaitForSlowPhase(t *testing.T) {
 		return false
 	}, 1, 0}
 	done := make(chan bool)
-	go func() { done <- interleave(ctx, results, sends("a1"), slow) }()
+	go func() { done <- interleave(ctx, results, nil, sends("a1"), slow) }()
 	require.Equal(t, "a1", (<-results).name)
 	cancel()
 	select {
@@ -93,7 +93,7 @@ func TestInterleaveStartsLateSourceAfterOthersSent(t *testing.T) {
 	late := sends("c1")
 	late.after = 2
 	results := make(chan candidate, 10)
-	require.True(t, interleave(context.Background(), results, sends("a1", "a2", "a3"), late))
+	require.True(t, interleave(context.Background(), results, nil, sends("a1", "a2", "a3"), late))
 	close(results)
 	var got []string
 	for c := range results {
@@ -106,11 +106,25 @@ func TestInterleaveStartsLateSourceWhenOthersEnd(t *testing.T) {
 	late := sends("c1")
 	late.after = 10
 	results := make(chan candidate, 10)
-	require.True(t, interleave(context.Background(), results, sends("a1"), late))
+	require.True(t, interleave(context.Background(), results, nil, sends("a1"), late))
 	close(results)
 	var got []string
 	for c := range results {
 		got = append(got, c.name)
 	}
 	require.Equal(t, []string{"a1", "c1"}, got)
+}
+
+func TestInterleaveLateSourceCountsKeptNames(t *testing.T) {
+	late := sends("c1")
+	late.after = 2
+	keep := func(name string) bool { return name != "a1" }
+	results := make(chan candidate, 10)
+	require.True(t, interleave(context.Background(), results, keep, sends("a1", "a2", "a3", "a4"), late))
+	close(results)
+	var got []string
+	for c := range results {
+		got = append(got, c.name)
+	}
+	require.Equal(t, []string{"a2", "a3", "c1", "a4"}, got)
 }

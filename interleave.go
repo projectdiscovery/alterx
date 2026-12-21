@@ -58,8 +58,10 @@ func (c sourceCounts) String() string {
 // interleave takes source.turns names from each source in turn until all
 // are done, so a long source cannot hold back the best names of the next. On
 // the recall benchmark this found as many names at 100K guesses as running the
-// sources one after another, and more at 10K. It reports false when ctx ends.
-func interleave(ctx context.Context, results chan<- candidate, sources ...source) bool {
+// sources one after another, and more at 10K. Names keep rejects use up their
+// source's turn but are not sent; keep may be nil. It reports false when ctx
+// ends.
+func interleave(ctx context.Context, results chan<- candidate, keep func(name string) bool, sources ...source) bool {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	chans := make([]chan string, len(sources))
@@ -89,6 +91,9 @@ func interleave(ctx context.Context, results chan<- candidate, sources ...source
 					chans[i] = nil
 					live--
 					break
+				}
+				if keep != nil && !keep(name) {
+					continue
 				}
 				select {
 				case <-ctx.Done():

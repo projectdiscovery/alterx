@@ -282,6 +282,7 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 // report how many names each source added.
 func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 	results := make(chan candidate, 100)
+	keep := m.outputFilter()
 	now := time.Now()
 
 	go func() {
@@ -289,63 +290,46 @@ func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 			close(results)
 			atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
 		}()
-		interleave(ctx, results,
+		interleave(ctx, results, keep,
 			source{"mined", m.emitMined, 1, 0},
 			// Siblings get two turns: they found the most names per guess at
 			// 10K on the recall benchmark, and three or more found fewer.
 			source{"siblings", m.emitSiblings, 2, 0},
 			source{"labels", m.emitLabels, 1, 0},
-			// Patterns join after 10K names: on the recall benchmark that keeps
+			// Patterns join after 10K output names: on the recall benchmark that keeps
 			// the first 10K as they were and finds more by 100K than running
 			// them after the other sources end, or from the start.
 			source{"patterns", m.emitPatterns, 1, 10000},
 		)
 	}()
 
-	if !DedupeResults && len(m.Options.Exclude) == 0 {
-		return results
-	}
+	return results
+}
 
-	// Streaming dedupe so Execute returns before the full Cartesian product is materialized.
-	// Consumers can cancel ctx (e.g. when -limit or -max-size is satisfied) to stop generation early.
-	out := make(chan candidate, 100)
-	go func() {
-		defer close(out)
-		seen := make(map[string]struct{})
-		excluded := make(map[string]struct{}, len(m.Options.Exclude))
-		for _, name := range m.Options.Exclude {
-			excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+// outputFilter reports whether a name should be output, dropping repeats and
+// excluded names, or returns nil when nothing is dropped. It filters inside
+// interleave, so a source that waits for a number of names counts output ones.
+func (m *Mutator) outputFilter() func(name string) bool {
+	if !DedupeResults && len(m.Options.Exclude) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	excluded := make(map[string]struct{}, len(m.Options.Exclude))
+	for _, name := range m.Options.Exclude {
+		excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+	}
+	return func(name string) bool {
+		if _, dup := seen[name]; dup {
+			return false
 		}
-		for {
-			select {
-			case <-ctx.Done():
-				for range results {
-				}
-				return
-			case val, ok := <-results:
-				if !ok {
-					return
-				}
-				if _, dup := seen[val.name]; dup {
-					continue
-				}
-				if _, skip := excluded[strings.ToLower(val.name)]; skip {
-					continue
-				}
-				if DedupeResults {
-					seen[val.name] = struct{}{}
-				}
-				select {
-				case <-ctx.Done():
-					for range results {
-					}
-					return
-				case out <- val:
-				}
-			}
+		if _, skip := excluded[strings.ToLower(name)]; skip {
+			return false
 		}
-	}()
-	return out
+		if DedupeResults {
+			seen[name] = struct{}{}
+		}
+		return true
+	}
 }
 
 // ExecuteWithWriter executes Mutator and writes results directly to type that implements io.Writer interface
