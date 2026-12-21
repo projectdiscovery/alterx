@@ -1,12 +1,15 @@
 package alterx
 
 import (
+	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/projectdiscovery/alterx/internal/patternmining"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,8 +52,8 @@ func TestSaveRulesKeepsMinedRoots(t *testing.T) {
 
 	rules := filepath.Join(t.TempDir(), "rules.json")
 	require.ErrorContains(t, m.SaveRules(rules), "example.org")
-	_, err = os.Stat(filepath.Join(filepath.Dir(rules), "rules.example.com.json"))
-	require.NoError(t, err)
+	saved := savedPatterns(t, rules)
+	require.ElementsMatch(t, m.miners[0].result.Patterns, saved)
 }
 
 func TestDiscoverMinesEachRootDomain(t *testing.T) {
@@ -78,10 +81,23 @@ func TestDiscoverMinesEachRootDomain(t *testing.T) {
 		}
 	}
 
+	// All roots go to the one file named, as before mining went per root.
 	rules := filepath.Join(t.TempDir(), "rules.json")
 	require.NoError(t, m.SaveRules(rules))
-	for _, root := range []string{"example.com", "example.org"} {
-		_, err := os.Stat(filepath.Join(filepath.Dir(rules), "rules."+root+".json"))
-		require.NoError(t, err)
+	saved := savedPatterns(t, rules)
+	require.ElementsMatch(t, slices.Concat(m.miners[0].result.Patterns, m.miners[1].result.Patterns), saved)
+}
+
+func savedPatterns(t *testing.T, file string) []string {
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	var rules patternmining.RulesOutput
+	require.NoError(t, json.Unmarshal(data, &rules))
+	var patterns []string
+	for _, step := range rules.Steps {
+		for _, entry := range step.Entries {
+			patterns = append(patterns, entry.Pattern)
+		}
 	}
+	return patterns
 }
