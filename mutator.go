@@ -7,7 +7,6 @@ import (
 	"io"
 	"maps"
 	"math"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -228,27 +227,28 @@ func New(opts *Options) (*Mutator, error) {
 	return m, nil
 }
 
-// SaveRules saves pattern mining results to a file. With several root
-// domains, each root is saved to its own file named <name>.<root><ext>.
+// SaveRules saves the pattern mining results of every root domain to one
+// file.
 func (m *Mutator) SaveRules(filename string) error {
 	if len(m.miners) == 0 {
 		return fmt.Errorf("pattern mining is not enabled")
 	}
 	var missing []string
+	var results []*patternmining.Result
+	patterns := 0
 	for _, rm := range m.miners {
 		if rm.result == nil {
 			missing = append(missing, rm.root)
 			continue
 		}
-		target := filename
-		if len(m.miners) > 1 {
-			ext := filepath.Ext(filename)
-			target = strings.TrimSuffix(filename, ext) + "." + rm.root + ext
-		}
-		if err := rm.miner.SaveRules(rm.result, target); err != nil {
+		results = append(results, rm.result)
+		patterns += len(rm.result.Patterns)
+	}
+	if len(results) > 0 {
+		if err := patternmining.SaveRules(filename, results...); err != nil {
 			return err
 		}
-		gologger.Info().Msgf("Saved %d patterns to %s", len(rm.result.Patterns), target)
+		gologger.Info().Msgf("Saved %d patterns for %d root domains to %s", patterns, len(results), filename)
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("pattern mining result is not available for %v", missing)

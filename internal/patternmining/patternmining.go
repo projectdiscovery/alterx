@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"regexp"
@@ -450,6 +451,17 @@ func (m *Miner) generateNgrams(limit int) []string {
 
 // SaveRules writes discovered patterns and metadata to a single JSON file
 func (m *Miner) SaveRules(result *Result, filename string) error {
+	return SaveRules(filename, result)
+}
+
+// SaveRules writes the patterns and metadata of several results to one JSON
+// file. Patterns end in their root domain, so results of different roots do
+// not collide.
+func SaveRules(filename string, results ...*Result) (err error) {
+	metadata := map[string]map[string]interface{}{}
+	for _, result := range results {
+		maps.Copy(metadata, result.Metadata)
+	}
 	f, err := os.Create(filename)
 	if err != nil {
 		return err
@@ -459,13 +471,7 @@ func (m *Miner) SaveRules(result *Result, filename string) error {
 			err = closeErr
 		}
 	}()
-
-	// Group patterns by step with metadata
-	grouped := m.groupRulesByStep(result.Metadata)
-
-	// Write as compact JSON
-	enc := json.NewEncoder(f)
-	return enc.Encode(grouped)
+	return json.NewEncoder(f).Encode(groupRulesByStep(metadata))
 }
 
 // EstimateCount estimates the number of subdomains that would be generated from patterns
@@ -629,7 +635,7 @@ func (m *Miner) firstToken(host string) string {
 	return tokens[0][0][0]
 }
 
-func (m *Miner) groupRulesByStep(rules map[string]map[string]interface{}) *RulesOutput {
+func groupRulesByStep(rules map[string]map[string]interface{}) *RulesOutput {
 	groups := map[string][]*RuleEntry{
 		"no_prefix":    {},
 		"ngram":        {},
