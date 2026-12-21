@@ -47,6 +47,10 @@ func TestJSONLRootOfMixedCaseName(t *testing.T) {
 	require.JSONEq(t, `{"host":"API.EXAMPLE.CO.UK","root":"example.co.uk","source":"mined"}`, string(candidate{"API.EXAMPLE.CO.UK", "mined"}.jsonLine()))
 }
 
+func TestJSONLRootOfAbsoluteName(t *testing.T) {
+	require.JSONEq(t, `{"host":"API.example.com.","root":"example.com","source":"patterns"}`, string(candidate{"API.example.com.", "patterns"}.jsonLine()))
+}
+
 func TestJSONLRootOfNameWithoutRegistrableDomain(t *testing.T) {
 	require.JSONEq(t, `{"host":"co.uk","source":"patterns"}`, string(candidate{"co.uk", "patterns"}.jsonLine()))
 }
