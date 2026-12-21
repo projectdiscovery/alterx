@@ -77,7 +77,14 @@ func groupByRootDomain(domains []string) (roots []string, groups map[string][]st
 		if strings.TrimSpace(domain) == "" {
 			continue
 		}
-		root, err := publicsuffix.EffectiveTLDPlusOne(domain)
+		// Mine the host, so a URL or host:port input does not come back as a
+		// guessed name.
+		host, err := inputHost(domain)
+		if err != nil {
+			skipped = append(skipped, domain)
+			continue
+		}
+		root, err := publicsuffix.EffectiveTLDPlusOne(host)
 		if err != nil || root == "" {
 			skipped = append(skipped, domain)
 			continue
@@ -85,7 +92,7 @@ func groupByRootDomain(domains []string) (roots []string, groups map[string][]st
 		if _, ok := groups[root]; !ok {
 			roots = append(roots, root)
 		}
-		groups[root] = append(groups[root], domain)
+		groups[root] = append(groups[root], host)
 	}
 	return roots, groups, skipped
 }

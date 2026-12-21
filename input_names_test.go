@@ -32,7 +32,7 @@ func TestInputsAreNeverOutput(t *testing.T) {
 // Mined patterns regenerate inputs, and every name a source sends costs one of
 // its interleave turns, so emitMined must skip inputs itself.
 func TestMinedSkipsInputs(t *testing.T) {
-	inputs := []string{"https://api1.example.com", "api2.example.com:443", "API3.example.com", "api4.example.com"}
+	inputs := []string{"https://api1.example.com", "api2.example.com:443", "API3.example.com", "dev-api.example.com", "stage-web.example.com", "web2.example.com"}
 	m, err := New(&Options{Mode: "discover", Domains: inputs, MaxSize: math.MaxInt})
 	require.NoError(t, err)
 	results := make(chan string)
@@ -43,6 +43,7 @@ func TestMinedSkipsInputs(t *testing.T) {
 	var mined int
 	for name := range results {
 		mined++
+		require.NotContains(t, name, "://", "mined sent a URL")
 		for _, in := range inputs {
 			host, err := inputHost(in)
 			require.NoError(t, err)
