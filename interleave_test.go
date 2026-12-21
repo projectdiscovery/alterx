@@ -18,7 +18,7 @@ func sends(names ...string) source {
 			}
 		}
 		return true
-	}, 1}
+	}, 1, 0}
 }
 
 func TestInterleaveTakesPhasesInTurn(t *testing.T) {
@@ -61,7 +61,7 @@ func TestInterleaveCancelDoesNotWaitForSlowPhase(t *testing.T) {
 	slow := source{"slow", func(ctx context.Context, results chan<- string) bool {
 		time.Sleep(2 * time.Second)
 		return false
-	}, 1}
+	}, 1, 0}
 	done := make(chan bool)
 	go func() { done <- interleave(ctx, results, sends("a1"), slow) }()
 	require.Equal(t, "a1", (<-results).name)
@@ -87,4 +87,30 @@ func TestOutputIsCountedPerSource(t *testing.T) {
 		counts.add(c.source)
 	}
 	require.Equal(t, " (labels 1, patterns 2)", counts.String())
+}
+
+func TestInterleaveStartsLateSourceAfterOthersSent(t *testing.T) {
+	late := sends("c1")
+	late.after = 2
+	results := make(chan candidate, 10)
+	require.True(t, interleave(context.Background(), results, sends("a1", "a2", "a3"), late))
+	close(results)
+	var got []string
+	for c := range results {
+		got = append(got, c.name)
+	}
+	require.Equal(t, []string{"a1", "a2", "c1", "a3"}, got)
+}
+
+func TestInterleaveStartsLateSourceWhenOthersEnd(t *testing.T) {
+	late := sends("c1")
+	late.after = 10
+	results := make(chan candidate, 10)
+	require.True(t, interleave(context.Background(), results, sends("a1"), late))
+	close(results)
+	var got []string
+	for c := range results {
+		got = append(got, c.name)
+	}
+	require.Equal(t, []string{"a1", "c1"}, got)
 }

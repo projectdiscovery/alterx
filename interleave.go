@@ -10,11 +10,13 @@ import (
 type phase func(ctx context.Context, results chan<- string) bool
 
 // source is a named phase, so the output can be counted per source. turns is
-// how many names it gives each round of interleave; zero means one.
+// how many names it gives each round of interleave; zero means one. after is
+// how many names the other sources send before it joins, unless they end first.
 type source struct {
 	name  string
 	emit  phase
 	turns int
+	after int
 }
 
 // candidate is a generated name and the source that produced it.
@@ -69,9 +71,10 @@ func interleave(ctx context.Context, results chan<- candidate, sources ...source
 			src.emit(ctx, ch)
 		}()
 	}
+	sent := 0
 	for live := len(chans); live > 0; {
 		for i, ch := range chans {
-			if ch == nil {
+			if ch == nil || (sent < sources[i].after && live > 1) {
 				continue
 			}
 			for range max(sources[i].turns, 1) {
@@ -91,6 +94,7 @@ func interleave(ctx context.Context, results chan<- candidate, sources ...source
 				case <-ctx.Done():
 					return false
 				case results <- candidate{name, sources[i].name}:
+					sent++
 				}
 			}
 		}
