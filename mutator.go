@@ -7,7 +7,6 @@ import (
 	"io"
 	"maps"
 	"math"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -259,27 +258,28 @@ func New(opts *Options) (*Mutator, error) {
 	return m, nil
 }
 
-// SaveRules saves pattern mining results to a file. With several root
-// domains, each root is saved to its own file named <name>.<root><ext>.
+// SaveRules saves the pattern mining results of every root domain to one
+// file.
 func (m *Mutator) SaveRules(filename string) error {
 	if len(m.miners) == 0 {
 		return fmt.Errorf("pattern mining is not enabled")
 	}
 	var missing []string
+	var results []*patternmining.Result
+	patterns := 0
 	for _, rm := range m.miners {
 		if rm.result == nil {
 			missing = append(missing, rm.root)
 			continue
 		}
-		target := filename
-		if len(m.miners) > 1 {
-			ext := filepath.Ext(filename)
-			target = strings.TrimSuffix(filename, ext) + "." + rm.root + ext
-		}
-		if err := rm.miner.SaveRules(rm.result, target); err != nil {
+		results = append(results, rm.result)
+		patterns += len(rm.result.Patterns)
+	}
+	if len(results) > 0 {
+		if err := patternmining.SaveRules(filename, results...); err != nil {
 			return err
 		}
-		gologger.Info().Msgf("Saved %d patterns to %s", len(rm.result.Patterns), target)
+		gologger.Info().Msgf("Saved %d patterns for %d root domains to %s", patterns, len(results), filename)
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("pattern mining result is not available for %v", missing)
@@ -331,6 +331,7 @@ func (m *Mutator) Execute(ctx context.Context) <-chan string {
 // report how many names each source added.
 func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 	results := make(chan candidate, 100)
+	keep := m.outputFilter()
 	now := time.Now()
 
 	go func() {
@@ -338,61 +339,46 @@ func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 			close(results)
 			atomic.StoreInt64(&m.timeTaken, int64(time.Since(now)))
 		}()
-		if interleave(ctx, results,
-			source{"mined", m.emitMined, 1},
+		interleave(ctx, results, keep,
+			source{"mined", m.emitMined, 1, 0},
 			// Siblings get two turns: they found the most names per guess at
 			// 10K on the recall benchmark, and three or more found fewer.
-			source{"siblings", m.emitSiblings, 2},
-			source{"labels", m.emitLabels, 1},
-		) {
-			interleave(ctx, results, source{"patterns", m.emitPatterns, 1})
-		}
+			source{"siblings", m.emitSiblings, 2, 0},
+			source{"labels", m.emitLabels, 1, 0},
+			// Patterns join after 10K output names: on the recall benchmark that keeps
+			// the first 10K as they were and finds more by 100K than running
+			// them after the other sources end, or from the start.
+			source{"patterns", m.emitPatterns, 1, 10000},
+		)
 	}()
 
+	return results
+}
+
+// outputFilter reports whether a name should be output, dropping repeats and
+// excluded names, or returns nil when nothing is dropped. It filters inside
+// interleave, so a source that waits for a number of names counts output ones.
+func (m *Mutator) outputFilter() func(name string) bool {
 	if !DedupeResults && len(m.Options.Exclude) == 0 {
-		return results
+		return nil
 	}
-
-	// Streaming dedupe so Execute returns before the full Cartesian product is materialized.
-	// Consumers can cancel ctx (e.g. when -limit or -max-size is satisfied) to stop generation early.
-	out := make(chan candidate, 100)
-	go func() {
-		defer close(out)
-		seen := make(map[string]struct{})
-		excluded := make(map[string]struct{}, len(m.Options.Exclude))
-		for _, name := range m.Options.Exclude {
-			excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+	seen := make(map[string]struct{})
+	excluded := make(map[string]struct{}, len(m.Options.Exclude))
+	for _, name := range m.Options.Exclude {
+		excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+	}
+	return func(name string) bool {
+		if _, dup := seen[name]; dup {
+			return false
 		}
-		for {
-			select {
-			case <-ctx.Done():
-				for range results {
-				}
-				return
-			case val, ok := <-results:
-				if !ok {
-					return
-				}
-				if _, dup := seen[val.name]; dup {
-					continue
-				}
-				if _, skip := excluded[strings.ToLower(val.name)]; skip {
-					continue
-				}
-				if DedupeResults {
-					seen[val.name] = struct{}{}
-				}
-				select {
-				case <-ctx.Done():
-					for range results {
-					}
-					return
-				case out <- val:
-				}
-			}
+		if _, skip := excluded[strings.ToLower(name)]; skip {
+			return false
 		}
-	}()
-	return out
+		if DedupeResults {
+			seen[name] = struct{}{}
+		}
+		return true
+	}
 }
 
 // ExecuteWithWriter executes Mutator and writes results directly to type that implements io.Writer interface

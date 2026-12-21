@@ -10,11 +10,13 @@ import (
 type phase func(ctx context.Context, results chan<- string) bool
 
 // source is a named phase, so the output can be counted per source. turns is
-// how many names it gives each round of interleave; zero means one.
+// how many names it gives each round of interleave; zero means one. after is
+// how many names the other sources send before it joins, unless they end first.
 type source struct {
 	name  string
 	emit  phase
 	turns int
+	after int
 }
 
 // candidate is a generated name and the source that produced it.
@@ -56,8 +58,10 @@ func (c sourceCounts) String() string {
 // interleave takes source.turns names from each source in turn until all
 // are done, so a long source cannot hold back the best names of the next. On
 // the recall benchmark this found as many names at 100K guesses as running the
-// sources one after another, and more at 10K. It reports false when ctx ends.
-func interleave(ctx context.Context, results chan<- candidate, sources ...source) bool {
+// sources one after another, and more at 10K. Names keep rejects use up their
+// source's turn but are not sent; keep may be nil. It reports false when ctx
+// ends.
+func interleave(ctx context.Context, results chan<- candidate, keep func(name string) bool, sources ...source) bool {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	chans := make([]chan string, len(sources))
@@ -69,9 +73,10 @@ func interleave(ctx context.Context, results chan<- candidate, sources ...source
 			src.emit(ctx, ch)
 		}()
 	}
+	sent := 0
 	for live := len(chans); live > 0; {
 		for i, ch := range chans {
-			if ch == nil {
+			if ch == nil || (sent < sources[i].after && live > 1) {
 				continue
 			}
 			for range max(sources[i].turns, 1) {
@@ -87,10 +92,14 @@ func interleave(ctx context.Context, results chan<- candidate, sources ...source
 					live--
 					break
 				}
+				if keep != nil && !keep(name) {
+					continue
+				}
 				select {
 				case <-ctx.Done():
 					return false
 				case results <- candidate{name, sources[i].name}:
+					sent++
 				}
 			}
 		}
