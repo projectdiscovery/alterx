@@ -654,13 +654,21 @@ func (m *Mutator) emitMined(ctx context.Context, results chan<- string) bool {
 	}
 	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].density > ranked[j].density })
 
-	seen := make(map[string]struct{})
+	// Mined patterns regenerate mostly inputs, so skip them before they use
+	// this source's interleave turns, not only later in generate.
+	seen := make(map[string]struct{}, len(m.Options.Domains))
+	for _, domain := range m.Options.Domains {
+		if host, err := inputHost(domain); err == nil {
+			seen[host] = struct{}{}
+		}
+	}
 	for _, mp := range ranked {
 		for _, subdomain := range mp.miner.miner.GenerateFromPatternsWithContext(ctx, []string{mp.pattern}) {
-			if _, ok := seen[subdomain]; ok {
+			key := strings.ToLower(subdomain)
+			if _, ok := seen[key]; ok {
 				continue
 			}
-			seen[subdomain] = struct{}{}
+			seen[key] = struct{}{}
 			select {
 			case <-ctx.Done():
 				return false

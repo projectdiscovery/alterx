@@ -2,6 +2,7 @@ package alterx
 
 import (
 	"bytes"
+	"context"
 	"math"
 	"strings"
 	"testing"
@@ -26,4 +27,27 @@ func TestInputsAreNeverOutput(t *testing.T) {
 			require.False(t, got[host], "%s mode output input %s", mode, in)
 		}
 	}
+}
+
+// Mined patterns regenerate inputs, and every name a source sends costs one of
+// its interleave turns, so emitMined must skip inputs itself.
+func TestMinedSkipsInputs(t *testing.T) {
+	inputs := []string{"https://api1.example.com", "api2.example.com:443", "API3.example.com", "api4.example.com"}
+	m, err := New(&Options{Mode: "discover", Domains: inputs, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	results := make(chan string)
+	go func() {
+		defer close(results)
+		m.emitMined(context.Background(), results)
+	}()
+	var mined int
+	for name := range results {
+		mined++
+		for _, in := range inputs {
+			host, err := inputHost(in)
+			require.NoError(t, err)
+			require.NotEqual(t, host, strings.ToLower(name), "mined sent input %s as %q", in, name)
+		}
+	}
+	require.NotZero(t, mined, "no mined names, so the test proves nothing")
 }
