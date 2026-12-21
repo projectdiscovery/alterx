@@ -19,7 +19,7 @@ func TestRuleLabels(t *testing.T) {
 		require.True(t, ok, rule)
 		require.Equal(t, want, got, rule)
 	}
-	for _, rule := range []string{"example.com", "(a|b)", "a(b.example.com", "(a|b).localhost"} {
+	for _, rule := range []string{"example.com", "(a|b)", "a(b.example.com", "(a|b).localhost", "[(].example.com"} {
 		_, ok := ruleLabels(rule)
 		require.False(t, ok, rule)
 	}

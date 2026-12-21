@@ -253,3 +253,8 @@ func TestLoadRulesRanksAcrossFiles(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"tight-(a|b).example.org", "loose[0-9].example.com", "tie[0-9].example.net"}, rules)
 }
+
+func TestValidPatternUsesGeneratorParser(t *testing.T) {
+	require.False(t, ValidPattern("[(]"))
+	require.True(t, ValidPattern("(*|api)(1)?"))
+}

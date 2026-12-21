@@ -627,9 +627,15 @@ func (m *Miner) countWords(regex string, nkeys int) int64 {
 // ValidPattern reports whether the generator accepts pattern. Rules mined
 // from wildcard inputs hold a literal *, which is valid only once escaped the
 // way the generator escapes it.
-func ValidPattern(pattern string) bool {
-	_, err := regexp.Compile(escapeForDankEncoder(pattern))
-	return err == nil
+func ValidPattern(pattern string) (ok bool) {
+	escaped := escapeForDankEncoder(pattern)
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	dank.NewDankEncoder(escaped, maxDNSNameLength)
+	return true
 }
 
 func (m *Miner) preparePattern(p string) string {
