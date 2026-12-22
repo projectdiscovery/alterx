@@ -362,19 +362,30 @@ func (m *Mutator) generate(ctx context.Context) <-chan candidate {
 // excluded names, or returns nil when nothing is dropped. It filters inside
 // interleave, so a source that waits for a number of names counts output ones.
 func (m *Mutator) outputFilter() func(name string) bool {
-	if !DedupeResults && len(m.Options.Exclude) == 0 {
+	if !DedupeResults && len(m.Options.Exclude) == 0 && len(m.Options.Domains) == 0 {
 		return nil
 	}
 	seen := make(map[string]struct{})
-	excluded := make(map[string]struct{}, len(m.Options.Exclude))
+	excluded := make(map[string]struct{}, len(m.Options.Exclude)+len(m.Options.Domains))
+	// Inputs are known already, so guessing them again only uses budget.
 	for _, name := range m.Options.Exclude {
 		excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+	}
+	for _, domain := range m.Options.Domains {
+		if host, err := inputHost(domain); err == nil {
+			// NewInput generates a wildcard input as its bare name
+			excluded[strings.TrimPrefix(host, "*.")] = struct{}{}
+		}
 	}
 	return func(name string) bool {
 		if _, dup := seen[name]; dup {
 			return false
 		}
 		if _, skip := excluded[strings.ToLower(name)]; skip {
+			return false
+		}
+		// a candidate with a trailing dot is the same host as its input
+		if _, skip := excluded[strings.TrimSuffix(strings.ToLower(name), ".")]; skip {
 			return false
 		}
 		if DedupeResults {
@@ -699,16 +710,21 @@ func (m *Mutator) emitMined(ctx context.Context, results chan<- string) bool {
 		}
 	}
 
+	// Mined patterns regenerate mostly inputs, so skip them before they use
+	// this source's interleave turns, not only later in generate.
 	seen := make(map[string]struct{}, len(m.Options.Domains))
-	for _, sub := range m.Options.Domains {
-		seen[sub] = struct{}{}
+	for _, domain := range m.Options.Domains {
+		if host, err := inputHost(domain); err == nil {
+			seen[host] = struct{}{}
+		}
 	}
 	for _, mp := range ranked {
 		for _, subdomain := range mp.miner.miner.GenerateFromPatternsWithContext(ctx, []string{mp.pattern}) {
-			if _, ok := seen[subdomain]; ok {
+			key := strings.ToLower(subdomain)
+			if _, ok := seen[key]; ok {
 				continue
 			}
-			seen[subdomain] = struct{}{}
+			seen[key] = struct{}{}
 			select {
 			case <-ctx.Done():
 				return false
