@@ -91,3 +91,24 @@ func TestInputUppercase(t *testing.T) {
 		require.Equal(t, expected, got, v)
 	}
 }
+
+// The public suffix table holds IDNA ASCII labels, so a Unicode suffix such as
+// 公司.cn must be looked up in its ASCII form.
+func TestInputUnicodeSuffix(t *testing.T) {
+	got, err := NewInput("api.example.公司.cn")
+	require.NoError(t, err)
+	require.Equal(t, &Input{TLD: "cn", ETLD: "公司.cn", SLD: "example", Root: "example.公司.cn", Suffix: "example.公司.cn", Sub: "api"}, got)
+}
+
+func TestGroupByRootDomainUnicodeSuffix(t *testing.T) {
+	roots, groups, skipped := groupByRootDomain([]string{"api.example.公司.cn", "dev.example.公司.cn"})
+	require.Equal(t, []string{"example.公司.cn"}, roots)
+	require.Len(t, groups["example.公司.cn"], 2)
+	require.Empty(t, skipped)
+}
+
+func TestRuleLabelsUnicodeSuffix(t *testing.T) {
+	labels, ok := ruleLabels("(api|dev).example.公司.cn")
+	require.True(t, ok)
+	require.Equal(t, "(api|dev)", labels)
+}

@@ -54,3 +54,7 @@ func TestJSONLRootOfAbsoluteName(t *testing.T) {
 func TestJSONLRootOfNameWithoutRegistrableDomain(t *testing.T) {
 	require.JSONEq(t, `{"host":"co.uk","source":"patterns"}`, string(candidate{"co.uk", "patterns"}.jsonLine()))
 }
+
+func TestJSONLRootOfUnicodeSuffix(t *testing.T) {
+	require.JSONEq(t, `{"host":"api.example.公司.cn","root":"example.公司.cn","source":"mined"}`, string(candidate{"api.example.公司.cn", "mined"}.jsonLine()))
+}
