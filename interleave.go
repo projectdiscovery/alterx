@@ -2,6 +2,7 @@ package alterx
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -22,6 +23,18 @@ type source struct {
 // candidate is a generated name and the source that produced it.
 type candidate struct {
 	name, source string
+}
+
+// jsonLine is the -jsonl record of c, newline terminated. Root is empty for
+// names without a registrable domain.
+func (c candidate) jsonLine() []byte {
+	root, _ := registrableDomain(strings.ToLower(strings.TrimSuffix(c.name, ".")))
+	line, _ := json.Marshal(struct {
+		Host   string `json:"host"`
+		Root   string `json:"root,omitempty"`
+		Source string `json:"source"`
+	}{c.name, root, c.source})
+	return append(line, '\n')
 }
 
 // sourceCounts counts output names per source, in the order sources first

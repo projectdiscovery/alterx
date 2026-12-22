@@ -7,7 +7,6 @@ import (
 
 	"github.com/projectdiscovery/gologger"
 	urlutil "github.com/projectdiscovery/utils/url"
-	"golang.org/x/net/publicsuffix"
 )
 
 // Input contains parsed/evaluated data of a URL
@@ -67,7 +66,7 @@ func NewInput(inputURL string) (*Input, error) {
 		return nil, fmt.Errorf("input %v is not a valid url , skipping", inputURL)
 	}
 	ivar := &Input{}
-	suffix, _ := publicsuffix.PublicSuffix(hostname)
+	suffix := publicSuffix(hostname)
 	if strings.Contains(suffix, ".") {
 		ivar.ETLD = suffix
 		arr := strings.Split(suffix, ".")
@@ -75,7 +74,7 @@ func NewInput(inputURL string) (*Input, error) {
 	} else {
 		ivar.TLD = suffix
 	}
-	rootDomain, err := publicsuffix.EffectiveTLDPlusOne(hostname)
+	rootDomain, err := registrableDomain(hostname)
 	if err != nil {
 		// this happens if input domain does not have eTLD+1 at all ex: `.com` or `co.uk`
 		gologger.Warning().Msgf("input domain %v is eTLD/publicsuffix and not a valid domain name", hostname)

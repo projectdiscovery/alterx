@@ -34,6 +34,7 @@ func main() {
 		Limit:            cliOpts.Limit,
 		Enrich:           cliOpts.Enrich,
 		MaxSize:          cliOpts.MaxSize,
+		JSONL:            cliOpts.JSONL,
 		Mode:             cliOpts.Mode,
 		MinDistance:      cliOpts.MinDistance,
 		MaxDistance:      cliOpts.MaxDistance,
@@ -48,6 +49,14 @@ func main() {
 			Config: llm.Config{Provider: cliOpts.AIProvider, Model: cliOpts.AIModel, BaseURL: cliOpts.AIBaseURL},
 			Words:  cliOpts.AIWords,
 		}
+	}
+
+	if len(cliOpts.LoadRules) > 0 {
+		rules, err := alterx.LoadRules(cliOpts.LoadRules...)
+		if err != nil {
+			gologger.Fatal().Msgf("failed to load rules: %v", err)
+		}
+		alterOpts.Rules = rules
 	}
 
 	if cliOpts.PermutationConfig != "" {

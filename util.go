@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/projectdiscovery/alterx/internal/patternmining"
+	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -67,6 +69,38 @@ func unsafeToBytes(data string) []byte {
 	return unsafe.Slice(unsafe.StringData(data), len(data))
 }
 
+// The public suffix table holds IDNA ASCII labels, so names under a Unicode
+// suffix such as 公司.cn are looked up in their ASCII form. Both helpers return
+// the matching labels of the name itself, keeping its own form.
+
+// registrableDomain is publicsuffix.EffectiveTLDPlusOne for Unicode names too.
+func registrableDomain(name string) (string, error) {
+	return lastLabelsOf(name, publicsuffix.EffectiveTLDPlusOne)
+}
+
+// publicSuffix is publicsuffix.PublicSuffix for Unicode names too.
+func publicSuffix(name string) string {
+	suffix, _ := lastLabelsOf(name, func(ascii string) (string, error) {
+		suffix, _ := publicsuffix.PublicSuffix(ascii)
+		return suffix, nil
+	})
+	return suffix
+}
+
+func lastLabelsOf(name string, lookup func(string) (string, error)) (string, error) {
+	ascii, err := idna.Punycode.ToASCII(name)
+	if err != nil || ascii == name {
+		return lookup(name)
+	}
+	found, err := lookup(ascii)
+	if err != nil || found == "" {
+		return found, err
+	}
+	labels := strings.Split(name, ".")
+	n := strings.Count(found, ".") + 1
+	return strings.Join(labels[len(labels)-n:], "."), nil
+}
+
 // groupByRootDomain groups non-empty domains by their registrable root domain.
 // Roots are returned in first-seen order so output stays deterministic.
 // Domains without a registrable root, such as localhost, are returned as
@@ -84,7 +118,7 @@ func groupByRootDomain(domains []string) (roots []string, groups map[string][]st
 			skipped = append(skipped, domain)
 			continue
 		}
-		root, err := publicsuffix.EffectiveTLDPlusOne(host)
+		root, err := registrableDomain(host)
 		if err != nil || root == "" {
 			skipped = append(skipped, domain)
 			continue
@@ -95,4 +129,23 @@ func groupByRootDomain(domains []string) (roots []string, groups map[string][]st
 		groups[root] = append(groups[root], host)
 	}
 	return roots, groups, skipped
+}
+
+// ruleLabels returns the part of a saved rule left of its root domain, so the
+// rule can be tried under other roots. Every saved rule ends with its root as
+// literal text, so the root is the registrable domain of that text.
+func ruleLabels(rule string) (string, bool) {
+	tail := strings.TrimPrefix(rule[strings.LastIndexAny(rule, `()[]{}|?*+\`)+1:], ".")
+	root, err := registrableDomain(tail)
+	if err != nil || !strings.HasSuffix(rule, "."+root) {
+		return "", false
+	}
+	labels := strings.TrimSuffix(rule, "."+root)
+	if labels == "" {
+		return "", false
+	}
+	if !patternmining.ValidPattern(labels) {
+		return "", false
+	}
+	return labels, true
 }

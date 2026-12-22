@@ -23,6 +23,7 @@ type Options struct {
 	Config             string
 	PermutationConfig  string
 	Estimate           bool
+	JSONL              bool
 	DisableUpdateCheck bool
 	Verbose            bool
 	Silent             bool
@@ -36,6 +37,7 @@ type Options struct {
 	QualityRatio     int
 	NgramsLimit      int
 	SaveRules        string
+	LoadRules        goflags.StringSlice
 	AI               bool
 	AIProvider       string
 	AIModel          string
@@ -62,6 +64,7 @@ func ParseFlags() *Options {
 		flagSet.BoolVarP(&opts.Estimate, "estimate", "es", false, "estimate permutation count without generating payloads (excludes mined names)"),
 		flagSet.StringVarP(&opts.Output, "output", "o", "", "output file to write altered subdomain list"),
 		flagSet.SizeVarP(&maxFileSize, "max-size", "ms", "", "Max export data size (kb, mb, gb, tb) (default mb)"),
+		flagSet.BoolVarP(&opts.JSONL, "jsonl", "j", false, "write output in JSONL format, with each name's root domain and source"),
 		flagSet.BoolVarP(&opts.Verbose, "verbose", "v", false, "display verbose output"),
 		flagSet.BoolVar(&opts.Silent, "silent", false, "display results only"),
 		flagSet.CallbackVar(printVersion, "version", "display alterx version"),
@@ -82,6 +85,7 @@ func ParseFlags() *Options {
 		flagSet.IntVar(&opts.QualityRatio, "quality-ratio", 25, "pattern quality ratio threshold (synthetic/observed ratio)"),
 		flagSet.IntVar(&opts.NgramsLimit, "ngrams-limit", 0, "limit number of n-grams to process (0 = no limit)"),
 		flagSet.StringVar(&opts.SaveRules, "save-rules", "", "save discovered patterns and metadata to JSON file (only works with discover/both modes)"),
+		flagSet.StringSliceVar(&opts.LoadRules, "load-rules", nil, "try patterns saved with -save-rules under every root of the input (comma-separated)", goflags.CommaSeparatedStringSliceOptions),
 	)
 
 	flagSet.CreateGroup("ai", "AI",

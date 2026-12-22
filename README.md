@@ -99,6 +99,7 @@ OUTPUT:
    -es, -estimate      estimate permutation count without generating payloads (excludes mined names)
    -o, -output string  output file to write altered subdomain list
    -ms, -max-size int  Max export data size (kb, mb, gb, tb) (default mb)
+   -j, -jsonl          write output in JSONL format, with each name's root domain and source
    -v, -verbose        display verbose output
    -silent             display results only
    -version            display alterx version
@@ -293,6 +294,15 @@ $ alterx -l known.txt -exclude tried.txt -limit 100000 -silent > round.txt
 $ dnsx -l round.txt -silent >> known.txt
 $ cat round.txt >> tried.txt
 # repeat the last three commands
+```
+
+### Reusing mined rules
+
+Rules mined from one domain often fit related ones, such as an acquisition or a new scope. Save them with `-save-rules`, then try them under every root of another input with `-load-rules`. They run after the rules mined from that input.
+
+```console
+$ chaos -d example.com | alterx -save-rules rules.json -silent > /dev/null
+$ chaos -d example.org | alterx -load-rules rules.json -silent
 ```
 
 **For more information, please checkout the release blog** - https://blog.projectdiscovery.io/introducing-alterx-simplifying-active-subdomain-enumeration-with-patterns/
