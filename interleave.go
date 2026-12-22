@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"golang.org/x/net/publicsuffix"
 )
 
 // phase sends its names to results and reports false when ctx ends.
@@ -30,7 +28,7 @@ type candidate struct {
 // jsonLine is the -jsonl record of c, newline terminated. Root is empty for
 // names without a registrable domain.
 func (c candidate) jsonLine() []byte {
-	root, _ := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(strings.TrimSuffix(c.name, ".")))
+	root, _ := registrableDomain(strings.ToLower(strings.TrimSuffix(c.name, ".")))
 	line, _ := json.Marshal(struct {
 		Host   string `json:"host"`
 		Root   string `json:"root,omitempty"`
