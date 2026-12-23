@@ -134,7 +134,7 @@ func TestNoWWWNameWithoutRegistrableDomain(t *testing.T) {
 	m, err := New(&Options{Domains: []string{"localhost", "co.uk"}, MaxSize: math.MaxInt})
 	require.NoError(t, err)
 	m.walkSiblings(func(name string) bool {
-		require.NotEqual(t, "www.", name)
+		require.False(t, strings.HasPrefix(name, "www."), name)
 		return true
 	})
 }
