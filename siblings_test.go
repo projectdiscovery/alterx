@@ -43,6 +43,7 @@ func TestSiblingsBestFirstAcrossInputs(t *testing.T) {
 	})
 	require.Equal(t, []string{
 		"web1.example.com",
+		"www.api-dev.example.com", "www.us.web1.example.com",
 		"api-prod.example.com", "eu.web1.example.com",
 		"api-qa.example.com",
 		"us.web2.example.com", "us.web0.example.com", "us.web3.example.com", "us.web4.example.com",
@@ -66,10 +67,11 @@ func TestOwnPartSwaps(t *testing.T) {
 		got = append(got, name)
 		return true
 	})
-	// After the other roots' names, example.com ranks api (2 names) before
+	// After the www names and the other roots' names, example.com ranks api (2 names) before
 	// dev and prod; example.org has only web, which is already every part of
 	// its one name.
 	require.Equal(t, []string{
+		"www.api-dev.example.com", "www.api-prod.example.com", "www.web.example.org",
 		"web.example.com", "api-dev.example.org", "api-prod.example.org",
 		"api-api.example.com", "api-api.example.com",
 		"dev-dev.example.com", "dev-prod.example.com", "api-dev.example.com",
@@ -111,6 +113,30 @@ func TestParents(t *testing.T) {
 	m, err := New(&Options{Domains: []string{"a.b-c.d.example.co.uk"}, MaxSize: math.MaxInt})
 	require.NoError(t, err)
 	require.Equal(t, []string{"b-c.d.example.co.uk", "d.example.co.uk"}, newLabelParts(m.Inputs[0]).parents())
+}
+
+func TestWWWNamesFollowParents(t *testing.T) {
+	saved := DefaultSiblings
+	DefaultSiblings = map[string][]string{}
+	t.Cleanup(func() { DefaultSiblings = saved })
+
+	m, err := New(&Options{Domains: []string{"a.b.example.com", "www.c.example.com", "www-d.example.com", "example.com"}, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	var got []string
+	m.walkSiblings(func(name string) bool {
+		got = append(got, name)
+		return true
+	})
+	require.Equal(t, []string{"b.example.com", "c.example.com", "www.a.b.example.com", "www.www-d.example.com", "www.example.com"}, got[:5])
+}
+
+func TestNoWWWNameWithoutRegistrableDomain(t *testing.T) {
+	m, err := New(&Options{Domains: []string{"localhost", "co.uk"}, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	m.walkSiblings(func(name string) bool {
+		require.False(t, strings.HasPrefix(name, "www."), name)
+		return true
+	})
 }
 
 func TestCustomPatternsEmitNoSiblings(t *testing.T) {
