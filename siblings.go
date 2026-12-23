@@ -140,6 +140,21 @@ func (m *Mutator) walkSiblings(yield func(string) bool) bool {
 			}
 		}
 	}
+	// www.<input> comes next: on the recall benchmark one in 15 such names
+	// existed on chaos and one in 30 on holdout, against about one in 300 for
+	// the first 10K names overall.
+	for _, v := range m.Inputs {
+		if v.Sub == "www" {
+			continue
+		}
+		host := v.Suffix
+		if v.Sub != "" {
+			host = v.Sub + "." + v.Suffix
+		}
+		if !yield("www." + host) {
+			return false
+		}
+	}
 	if !m.walkOtherRoots(yield) {
 		return false
 	}

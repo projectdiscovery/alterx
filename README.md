@@ -37,6 +37,7 @@
 - **Configurable Patterns**
 - **Learned token siblings** - swaps `dev`/`prod`, `us`/`eu` and steps numbers, using a table learned from public subdomain data
 - **Parent zones** - `a.b.example.com` also yields `b.example.com`
+- **www names** - `api.example.com` also yields `www.api.example.com`, tried right after the parent zones
 - **Own-part swaps** - swaps each part of a name for the most frequent parts of the same root
 - **Learned labels** - tries the 3,000 labels most root domains use, and every single letter, under every suffix of the input (with the built-in patterns)
 - **Cross-root names** - with several roots in the input, `api.example.com` also yields `api.example.net`
