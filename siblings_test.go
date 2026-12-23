@@ -130,6 +130,15 @@ func TestWWWNamesFollowParents(t *testing.T) {
 	require.Equal(t, []string{"b.example.com", "c.example.com", "www.a.b.example.com", "www.www-d.example.com", "www.example.com"}, got[:5])
 }
 
+func TestNoWWWNameWithoutRegistrableDomain(t *testing.T) {
+	m, err := New(&Options{Domains: []string{"localhost", "co.uk"}, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	m.walkSiblings(func(name string) bool {
+		require.NotEqual(t, "www.", name)
+		return true
+	})
+}
+
 func TestCustomPatternsEmitNoSiblings(t *testing.T) {
 	m, err := New(&Options{
 		Domains:  []string{"api-dev.example.com"},

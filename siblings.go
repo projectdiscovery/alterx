@@ -144,7 +144,7 @@ func (m *Mutator) walkSiblings(yield func(string) bool) bool {
 	// existed on chaos and one in 30 on holdout, against about one in 300 for
 	// the first 10K names overall.
 	for _, v := range m.Inputs {
-		if v.Sub == "www" {
+		if v.Root == "" || v.Sub == "www" {
 			continue
 		}
 		host := v.Suffix
