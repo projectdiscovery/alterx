@@ -49,6 +49,10 @@ func (m *Mutator) walkLabels(yield func(string) bool) bool {
 	count := map[string]int{}
 	var suffixes []string
 	for _, v := range m.Inputs {
+		// inputs without a registrable domain, such as localhost, have none
+		if v.Suffix == "" {
+			continue
+		}
 		if count[v.Suffix] == 0 {
 			suffixes = append(suffixes, v.Suffix)
 		}
