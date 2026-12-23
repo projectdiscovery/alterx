@@ -62,3 +62,20 @@ func TestWalkLabelsSkipsWhenDisabled(t *testing.T) {
 	})
 	require.Zero(t, allocs)
 }
+
+// Inputs without a registrable domain have no suffix, so labels would come out
+// as bare names such as "www.".
+func TestNoLabelsWithoutRegistrableDomain(t *testing.T) {
+	saved := DefaultLabels
+	DefaultLabels = []string{"www", "api"}
+	t.Cleanup(func() { DefaultLabels = saved })
+
+	m, err := New(&Options{Domains: []string{"localhost", "co.uk", "a.example.com"}, MaxSize: math.MaxInt})
+	require.NoError(t, err)
+	var got []string
+	m.walkLabels(func(name string) bool {
+		got = append(got, name)
+		return true
+	})
+	require.Equal(t, []string{"www.example.com", "api.example.com"}, got)
+}
