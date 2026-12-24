@@ -55,7 +55,43 @@ func TestEstimateHelp(t *testing.T) {
 	require.Regexp(t, `-es, -estimate[^\n]*excludes mined names`, output)
 }
 
+func TestExitCodeOnFailure(t *testing.T) {
+	list := filepath.Join(t.TempDir(), "list.txt")
+	require.NoError(t, os.WriteFile(list, []byte("api.example.com\ndev.example.com\n"), 0o600))
+
+	t.Run("rules not saved", func(t *testing.T) {
+		rules := filepath.Join(t.TempDir(), "missing", "rules.json")
+		output, err := execAlterx(t, "-l", list, "-limit", "1", "-save-rules", rules)
+		requireExitCode(t, err, 1, output)
+		require.Contains(t, output, "failed to save rules")
+	})
+
+	t.Run("output not written", func(t *testing.T) {
+		if _, err := os.Stat("/dev/full"); err != nil {
+			t.Skip("needs /dev/full")
+		}
+		rules := filepath.Join(t.TempDir(), "rules.json")
+		output, err := execAlterx(t, "-l", list, "-o", "/dev/full", "-save-rules", rules)
+		requireExitCode(t, err, 1, output)
+		require.Contains(t, output, "failed to execute alterx")
+	})
+}
+
+func requireExitCode(t *testing.T, err error, want int, output string) {
+	t.Helper()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr, "%s", output)
+	require.Equal(t, want, exitErr.ExitCode(), "%s", output)
+}
+
 func runAlterx(t *testing.T, args ...string) string {
+	t.Helper()
+	output, err := execAlterx(t, args...)
+	require.NoError(t, err, "%s", output)
+	return output
+}
+
+func execAlterx(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -70,8 +106,7 @@ func runAlterx(t *testing.T, args ...string) string {
 		"USERPROFILE="+configRoot,
 	)
 	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, "%s", output)
-	return string(output)
+	return string(output), err
 }
 
 func TestAlterxHelper(t *testing.T) {

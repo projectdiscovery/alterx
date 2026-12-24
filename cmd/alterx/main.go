@@ -19,9 +19,16 @@ func main() {
 	if err != nil {
 		gologger.Fatal().Msgf("failed to open output file %v got %v", cliOpts.Output, err)
 	}
+	// Exit from the deferred call, so a failure is reported to the caller only
+	// after the output file is closed and the rules are saved.
+	failed := false
 	defer func() {
 		if cerr := closer.Close(); cerr != nil {
 			gologger.Error().Msgf("failed to close output file: %v", cerr)
+			failed = true
+		}
+		if failed {
+			os.Exit(1)
 		}
 	}()
 
@@ -92,12 +99,14 @@ func main() {
 	// Execute mutator (handles all modes internally)
 	if err = m.ExecuteWithWriter(output); err != nil {
 		gologger.Error().Msgf("failed to execute alterx: %v", err)
+		failed = true
 	}
 
 	// Save rules if requested (must be after Execute to ensure mining is complete)
 	if cliOpts.SaveRules != "" {
 		if err := m.SaveRules(cliOpts.SaveRules); err != nil {
 			gologger.Error().Msgf("failed to save rules: %v", err)
+			failed = true
 		}
 	}
 }
