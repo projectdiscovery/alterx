@@ -1,6 +1,10 @@
 package alterx
 
-import "context"
+import (
+	"context"
+	"maps"
+	"slices"
+)
 
 // ClusterBombCallback is invoked for each permutation; return false to abort generation.
 type ClusterBombCallback func(varMap map[string]interface{}) bool
@@ -87,16 +91,15 @@ func (o *IndexMap) KeyAtNth(n int) string {
 	return o.indexes[n]
 }
 
-// NewIndexMap returns type such that elements of map can be retrieved by a fixed index
+// NewIndexMap returns type such that elements of map can be retrieved by a fixed index.
+// Keys are indexed in sorted order, so equal maps always give the same permutation order.
 func NewIndexMap(values map[string][]string) *IndexMap {
 	i := &IndexMap{
 		values: values,
 	}
-	indexes := map[int]string{}
-	counter := 0
-	for k := range values {
-		indexes[counter] = k
-		counter++
+	indexes := make(map[int]string, len(values))
+	for n, k := range slices.Sorted(maps.Keys(values)) {
+		indexes[n] = k
 	}
 	i.indexes = indexes
 	return i
