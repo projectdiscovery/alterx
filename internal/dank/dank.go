@@ -9,39 +9,46 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // DankEncoder implementation matching Python's C++ backend exactly
 // Uses Brzozowski's algorithm for DFA minimization
 
-// preprocessRegex expands character classes like [1-5] to (1|2|3|4|5)
-func preprocessRegex(regex string) string {
-	// Find all character classes of form [x-y]
-	re := regexp.MustCompile(`\[(.)\-(.)\]`)
+var charClassRangeRe = regexp.MustCompile(`\[(.)\-(.)\]`)
 
-	for {
-		match := re.FindStringSubmatchIndex(regex)
+// preprocessRegex expands ASCII character classes like [1-5] to (1|2|3|4|5).
+// Non-ASCII, reversed, or invalid ranges are left untouched so byte iteration
+// cannot wrap around or corrupt multi-byte UTF-8 sequences.
+func preprocessRegex(regex string) string {
+	var out strings.Builder
+	out.Grow(len(regex))
+	pos := 0
+	for pos < len(regex) {
+		match := charClassRangeRe.FindStringSubmatchIndex(regex[pos:])
 		if match == nil {
+			out.WriteString(regex[pos:])
 			break
 		}
-
-		// Extract start and end characters
-		startChar := regex[match[2]]
-		endChar := regex[match[4]]
-
-		// Expand range
-		var elements []string
-		for ch := startChar; ch <= endChar; ch++ {
-			elements = append(elements, string(ch))
+		out.WriteString(regex[pos : pos+match[0]])
+		startRune, _ := utf8.DecodeRuneInString(regex[pos+match[2] : pos+match[3]])
+		endRune, _ := utf8.DecodeRuneInString(regex[pos+match[4] : pos+match[5]])
+		if startRune != utf8.RuneError && endRune != utf8.RuneError &&
+			startRune <= 0x7f && endRune <= 0x7f && startRune <= endRune {
+			out.WriteByte('(')
+			for ch := int(startRune); ch <= int(endRune); ch++ {
+				if ch > int(startRune) {
+					out.WriteByte('|')
+				}
+				out.WriteByte(byte(ch))
+			}
+			out.WriteByte(')')
+		} else {
+			out.WriteString(regex[pos+match[0] : pos+match[1]])
 		}
-		expanded := "(" + strings.Join(elements, "|") + ")"
-
-		// Replace in regex
-		fullMatch := regex[match[0]:match[1]]
-		regex = strings.Replace(regex, fullMatch, expanded, 1)
+		pos += match[1]
 	}
-
-	return regex
+	return out.String()
 }
 
 // NFAState represents a state in the Thompson NFA (C++ style).
@@ -426,6 +433,12 @@ func (d *DankEncoder) setKey(states map[int]bool) string {
 func (d *DankEncoder) NumWords(minLen, maxLen int) int64 {
 	if maxLen > d.fixedSlice {
 		maxLen = d.fixedSlice
+	}
+	if minLen < 0 {
+		minLen = 0
+	}
+	if maxLen < 0 || minLen > maxLen {
+		return 0
 	}
 
 	var total big.Int

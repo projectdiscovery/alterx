@@ -150,3 +150,22 @@ func TestNumWordsSaturates(t *testing.T) {
 	encoder := NewDankEncoder(strings.Repeat("(a|b)", 70), 70)
 	require.Equal(t, int64(math.MaxInt64), encoder.NumWords(1, 70))
 }
+
+func TestPreprocessRegexEdgeCases(t *testing.T) {
+	require.Equal(t, "(0|1|2|3)", preprocessRegex("[0-3]"))
+	require.Equal(t, "(a|b)(1|2)", preprocessRegex("[a-b][1-2]"))
+	require.Equal(t, "api-[a-\xff]-prod", preprocessRegex("api-[a-\xff]-prod"))
+	require.Equal(t, "[a-ÿ]", preprocessRegex("[a-ÿ]"))
+	require.Equal(t, "[z-a]", preprocessRegex("[z-a]"))
+	require.Equal(t, "[é-ü]", preprocessRegex("[é-ü]"))
+}
+
+func TestNumWordsBounds(t *testing.T) {
+	encoder := NewDankEncoder("ab", 2)
+	require.Equal(t, int64(1), encoder.NumWords(-1, 2))
+	require.Equal(t, int64(0), encoder.NumWords(1, -2))
+	require.Equal(t, int64(0), encoder.NumWords(5, 2))
+
+	neg := NewDankEncoder("ab", -2)
+	require.Equal(t, int64(0), neg.NumWords(1, 3))
+}
