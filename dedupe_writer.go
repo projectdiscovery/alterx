@@ -19,6 +19,7 @@ type DedupingWriter struct {
 	countMu   sync.Mutex
 	closed    bool
 	buffer    []byte
+	writeErr  error
 }
 
 // NewDedupingWriter creates a new DedupingWriter with optional blacklist/seed
@@ -67,8 +68,11 @@ func (dw *DedupingWriter) processDeduped(inputCh chan string) {
 
 		// Write to underlying writer
 		if _, err := dw.writer.Write([]byte(value + "\n")); err != nil {
-			// In a real-world scenario, we might want to handle this error
-			// For now, we continue processing
+			dw.countMu.Lock()
+			if dw.writeErr == nil {
+				dw.writeErr = err
+			}
+			dw.countMu.Unlock()
 			continue
 		}
 
@@ -126,7 +130,9 @@ func (dw *DedupingWriter) Close() error {
 	// Wait for dedupe processing to complete
 	dw.wg.Wait()
 
-	return nil
+	dw.countMu.Lock()
+	defer dw.countMu.Unlock()
+	return dw.writeErr
 }
 
 // Count returns the number of unique items written
