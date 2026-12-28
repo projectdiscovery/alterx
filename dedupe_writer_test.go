@@ -156,3 +156,21 @@ func TestDedupingWriter(t *testing.T) {
 func contains(s, substr string) bool {
 	return bytes.Contains([]byte(s), []byte(substr))
 }
+
+type failingWriter struct{ err error }
+
+func (f failingWriter) Write([]byte) (int, error) { return 0, f.err }
+
+func TestDedupingWriterPropagatesWriteErrorOnClose(t *testing.T) {
+	wantErr := bytes.ErrTooLarge
+	dw := NewDedupingWriter(failingWriter{err: wantErr})
+	if _, err := dw.Write([]byte("a.example.com\nb.example.com\n")); err != nil {
+		t.Fatalf("unexpected write error: %v", err)
+	}
+	if err := dw.Close(); err != wantErr {
+		t.Fatalf("expected Close error %v, got %v", wantErr, err)
+	}
+	if dw.Count() != 0 {
+		t.Fatalf("expected 0 written count on failed writes, got %d", dw.Count())
+	}
+}
