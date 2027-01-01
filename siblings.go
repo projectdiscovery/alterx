@@ -129,6 +129,10 @@ func (m *Mutator) walkSiblings(yield func(string) bool) bool {
 	}
 	inputs := make([]labelParts, 0, len(m.Inputs))
 	for _, v := range m.Inputs {
+		// Bare roots and public-suffix inputs have no subdomain labels to swap.
+		if v.Root == "" || v.Sub == "" {
+			continue
+		}
 		inputs = append(inputs, newLabelParts(v))
 	}
 	// Parent zones are few and, on the recall benchmark, the most likely
@@ -209,6 +213,9 @@ func topPartsByRoot(inputs []labelParts, n int) map[string][]string {
 			names[in.root] = map[string]int{}
 		}
 		for _, part := range slices.Compact(slices.Sorted(slices.Values(in.parts))) {
+			if part == "" {
+				continue
+			}
 			names[in.root][part]++
 		}
 	}
@@ -232,7 +239,7 @@ func (m *Mutator) walkOtherRoots(yield func(string) bool) bool {
 	var prefixes []string
 	for _, v := range m.Inputs {
 		prefix := strings.TrimSuffix(v.Sub+"."+v.Suffix, "."+v.Root)
-		if v.Sub == "" || prefix == "" {
+		if v.Root == "" || v.Sub == "" || prefix == "" {
 			continue
 		}
 		if byRoot[v.Root] == nil {
