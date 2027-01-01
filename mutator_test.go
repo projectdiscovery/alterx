@@ -339,3 +339,17 @@ func TestExcludeIgnoresCase(t *testing.T) {
 	require.NoError(t, m.ExecuteWithWriter(&buff))
 	require.Equal(t, []string{"API-prod.scanme.sh"}, strings.Fields(buff.String()))
 }
+
+func TestExcludeIgnoresTrailingDot(t *testing.T) {
+	m, err := New(&Options{
+		Domains:  []string{"api.scanme.sh"},
+		Patterns: []string{"{{sub}}-{{word}}.{{root}}"},
+		Payloads: map[string][]string{"word": {"dev", "prod"}},
+		Exclude:  []string{"API-DEV.scanme.sh."},
+		MaxSize:  math.MaxInt,
+	})
+	require.NoError(t, err)
+	var buff bytes.Buffer
+	require.NoError(t, m.ExecuteWithWriter(&buff))
+	require.Equal(t, []string{"api-prod.scanme.sh"}, strings.Fields(buff.String()))
+}

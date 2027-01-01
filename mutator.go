@@ -369,7 +369,7 @@ func (m *Mutator) outputFilter() func(name string) bool {
 	excluded := make(map[string]struct{}, len(m.Options.Exclude)+len(m.Options.Domains))
 	// Inputs are known already, so guessing them again only uses budget.
 	for _, name := range m.Options.Exclude {
-		excluded[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+		excluded[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")] = struct{}{}
 	}
 	for _, domain := range m.Options.Domains {
 		if host, err := inputHost(domain); err == nil {
