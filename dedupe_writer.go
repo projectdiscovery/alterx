@@ -101,7 +101,7 @@ func (dw *DedupingWriter) Write(p []byte) (int, error) {
 			break
 		}
 
-		line := string(dw.buffer[:idx])
+		line := strings.TrimSuffix(string(dw.buffer[:idx]), "\r")
 		dw.inputCh <- line
 		// Drop processed line plus newline
 		dw.buffer = dw.buffer[idx+1:]
@@ -120,8 +120,9 @@ func (dw *DedupingWriter) Close() error {
 
 	// Process any remaining buffered data
 	if len(dw.buffer) > 0 {
-		line := string(dw.buffer)
+		line := strings.TrimSuffix(string(dw.buffer), "\r")
 		dw.inputCh <- line
+		dw.buffer = nil
 	}
 
 	// Close input channel to signal dedupe to finish

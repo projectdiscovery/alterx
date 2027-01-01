@@ -174,3 +174,27 @@ func TestDedupingWriterPropagatesWriteErrorOnClose(t *testing.T) {
 		t.Fatalf("expected 0 written count on failed writes, got %d", dw.Count())
 	}
 }
+
+func TestDedupingWriterNormalizesCRLF(t *testing.T) {
+	buf := &bytes.Buffer{}
+	dw := NewDedupingWriter(buf, "blocked.example.com")
+	if _, err := dw.Write([]byte("api.example.com\r\nblocked.example.com\r\napi.example.com\nwww.example.com\r")); err != nil {
+		t.Fatalf("unexpected write error: %v", err)
+	}
+	if err := dw.Close(); err != nil {
+		t.Fatalf("unexpected close error: %v", err)
+	}
+	if dw.Count() != 2 {
+		t.Fatalf("expected 2 unique items after CRLF normalization, got %d (out=%q)", dw.Count(), buf.String())
+	}
+	out := buf.String()
+	if contains(out, "\r") {
+		t.Fatalf("expected output without CR bytes, got %q", out)
+	}
+	if contains(out, "blocked.example.com") {
+		t.Fatalf("expected blacklisted CRLF line to be excluded, got %q", out)
+	}
+	if !contains(out, "api.example.com\n") || !contains(out, "www.example.com\n") {
+		t.Fatalf("expected both unique hosts in output, got %q", out)
+	}
+}
