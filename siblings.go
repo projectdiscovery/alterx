@@ -129,8 +129,10 @@ func (m *Mutator) walkSiblings(yield func(string) bool) bool {
 	}
 	inputs := make([]labelParts, 0, len(m.Inputs))
 	for _, v := range m.Inputs {
-		// Bare roots and public-suffix inputs have no subdomain labels to swap.
-		if v.Root == "" || v.Sub == "" {
+		// Skip inputs without a registrable domain; bare roots stay so own-part
+		// expansion can still emit single-label names under them (topPartsByRoot
+		// ignores empty parts).
+		if v.Root == "" {
 			continue
 		}
 		inputs = append(inputs, newLabelParts(v))

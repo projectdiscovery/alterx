@@ -26,3 +26,22 @@ func TestWalkSiblingsSkipsEmptyParts(t *testing.T) {
 		require.Empty(t, bad, "domains=%v", domains)
 	}
 }
+
+func TestWalkSiblingsKeepsBareRootForOwnParts(t *testing.T) {
+	m, err := New(&Options{
+		Domains: []string{"example.com", "foo-bar.example.com"},
+		MaxSize: math.MaxInt,
+	})
+	require.NoError(t, err)
+
+	var got []string
+	m.walkSiblings(func(name string) bool {
+		got = append(got, name)
+		return true
+	})
+	require.Contains(t, got, "foo.example.com")
+	require.Contains(t, got, "bar.example.com")
+	for _, name := range got {
+		require.False(t, strings.HasPrefix(name, ".") || strings.Contains(name, "..") || strings.HasSuffix(name, "."), "invalid candidate %q", name)
+	}
+}
