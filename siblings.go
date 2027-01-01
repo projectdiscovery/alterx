@@ -129,6 +129,12 @@ func (m *Mutator) walkSiblings(yield func(string) bool) bool {
 	}
 	inputs := make([]labelParts, 0, len(m.Inputs))
 	for _, v := range m.Inputs {
+		// Skip inputs without a registrable domain; bare roots stay so own-part
+		// expansion can still emit single-label names under them (topPartsByRoot
+		// ignores empty parts).
+		if v.Root == "" {
+			continue
+		}
 		inputs = append(inputs, newLabelParts(v))
 	}
 	// Parent zones are few and, on the recall benchmark, the most likely
@@ -209,6 +215,9 @@ func topPartsByRoot(inputs []labelParts, n int) map[string][]string {
 			names[in.root] = map[string]int{}
 		}
 		for _, part := range slices.Compact(slices.Sorted(slices.Values(in.parts))) {
+			if part == "" {
+				continue
+			}
 			names[in.root][part]++
 		}
 	}
@@ -232,7 +241,7 @@ func (m *Mutator) walkOtherRoots(yield func(string) bool) bool {
 	var prefixes []string
 	for _, v := range m.Inputs {
 		prefix := strings.TrimSuffix(v.Sub+"."+v.Suffix, "."+v.Root)
-		if v.Sub == "" || prefix == "" {
+		if v.Root == "" || v.Sub == "" || prefix == "" {
 			continue
 		}
 		if byRoot[v.Root] == nil {
